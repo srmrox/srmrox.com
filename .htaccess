@@ -1,0 +1,10 @@
+# Pages are checked on every visit; code, styles and models for at most an hour.
+# The ?v= stamp on the links in the pages forces a fresh copy after each release.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <FilesMatch "\.(js|css|glb|json)$">
+    Header set Cache-Control "public, max-age=3600"
+  </FilesMatch>
+</IfModule>
