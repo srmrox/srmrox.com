@@ -4,6 +4,7 @@
 import { CRTTerminal } from "cool-retro-term-renderer";
 import { Terminal } from "@xterm/xterm";
 import { renderScene } from "./scene.js";
+import { wantDesk, buildRoom3D, quadTransform } from "./room3d.js";
 
 const root = document.documentElement;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -64,7 +65,34 @@ const scale = () => Math.min(2, Math.max(1, innerWidth / 1400));
 const realDpr = window.devicePixelRatio || 1;
 let s = scale();
 try { Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => realDpr * s }); } catch (e) {}
+// Big screens: the monitor sits on a desk in a 3D room (src/room3d.js). Phones: full-screen CRT.
+let desk = null, zoomed = false, pendingCmd = null;
+try { zoomed = localStorage.getItem("zoom") === "1"; } catch (e) {}
+let termBox = { w: 0, h: 0 };
+// Fit the terminal canvas onto the 3D monitor glass (also called when the camera moves).
+function placeTerm() {
+  if (!desk || !root.classList.contains("desk") || !termBox.w) return;
+  container.style.transform = quadTransform(termBox.w, termBox.h, desk.screenCorners());
+}
+if (wantDesk()) {
+  try { desk = buildRoom3D({ reduced, onCmd: (c) => deskCmd(c), onView: placeTerm }); } catch (e) { desk = null; }
+}
 function sizeTerm() {
+  const onDesk = !!desk && !zoomed && wantDesk();
+  root.classList.toggle("desk", onDesk);
+  if (onDesk) {
+    desk.layout();
+    const q = desk.screenCorners();
+    const w = q[1][0] - q[0][0], h = q[2][1] - q[0][1];
+    s = Math.min(2, Math.max(1, w / 640));   // never below 1: the renderer breaks at a pixel ratio under 1
+    termBox = { w: w / s, h: h / s };
+    Object.assign(container.style, {
+      left: "0px", top: "0px", right: "auto", bottom: "auto",
+      width: termBox.w + "px", height: termBox.h + "px", transformOrigin: "0 0",
+    });
+    placeTerm();
+    return;
+  }
   // Thick plastic bezel around the glass (painted by CSS on the page behind it).
   const bar = touch ? 52 : 0;
   const b = Math.round(Math.max(10, Math.min(innerWidth, innerHeight) * (touch ? 0.03 : 0.045)));
@@ -74,7 +102,7 @@ function sizeTerm() {
     width: (innerWidth - 2 * b) / s + "px",
     height: (innerHeight - 2 * b - bar) / s + "px",
     transformOrigin: "0 0",
-    transform: s > 1 ? "scale(" + s + ")" : "",
+    transform: s !== 1 ? "scale(" + s + ")" : "",
   });
 }
 sizeTerm();
@@ -99,7 +127,7 @@ const crt = new CRTTerminal({
   rasterizationIntensity: 0.55,
 });
 // Paint the renderer's thin frame in the same khaki as the CSS bezel.
-try { crt.terminalFrame.uniforms.frameColor.value.set(BEZEL[0], BEZEL[1], BEZEL[2], 1); } catch (e) {}
+try { const f = desk ? [0.03, 0.035, 0.02] : BEZEL; crt.terminalFrame.uniforms.frameColor.value.set(f[0], f[1], f[2], 1); } catch (e) {}
 
 const term = new Terminal({ cols: 80, rows: 24, scrollback: 1000, convertEol: true });
 const hidden = document.createElement("div");
@@ -110,6 +138,7 @@ crt.attachXTerm(term);
 
 // Tap or click the screen to type (opens the keyboard on phones).
 container.addEventListener("click", () => crt.focus());
+if (desk) document.getElementById("desk").addEventListener("click", () => crt.focus());
 container.addEventListener("touchend", () => crt.focus());
 
 // ---------- Output helpers ----------
@@ -136,7 +165,9 @@ const commands = {
      ["contact", "where to find me"], ["log", "recent updates"], ["ls / cat <file>", "browse files"],
      ["scene", "watch the sunset"], ["clear", "clear the screen"], ["gui", "switch to the plain website"]]
       .forEach(([c, d]) => say(term.cols >= 40 ? "  " + pad(c, 16) + d : "  " + c + "\n" + wrap(d, "    ")));
+    if (desk) say("  " + pad("zoom", 16) + "lean in to the screen (and back)");
     if (touch) { say(); say(wrap("Tip: tap the buttons below, or tap the screen to type.")); }
+    if (root.classList.contains("desk")) { say(); say(wrap("Tip: click things in the room: the cards on the wall, the disks and the notebook on the desk.")); }
   },
   about: () => { data.about.forEach((p) => say(wrap(p)) || say()); },
   whoami: () => say("guest. Shahrukh is the one who built this. Try 'about'."),
@@ -163,6 +194,23 @@ const commands = {
   cat: (arg) => (FILES[arg] ? commands[FILES[arg]]() : say(`cat: ${arg || ""}: No such file`)),
   clear: () => term.clear(),
   scene: async () => { await playScene(touch ? "tap to return" : "press any key"); },
+  disk: (arg) => {
+    const p = data.projects[parseInt(arg, 10) - 1];
+    if (!p) return say("No disk in that slot.");
+    say("Reading disk ... " + p.name);
+    if (p.status) say("  status  " + p.status);
+    if (p.desc) say(wrap(p.desc, "  "));
+    if (p.tags) say(wrap(p.tags, "  "));
+    say(); say(wrap("Type 'open " + arg + "' to visit it."));
+  },
+  zoom: () => {
+    if (!desk) return say("Already as close as it gets.");
+    // The renderer does not follow a live change of scale, so reload into the other view.
+    try { localStorage.setItem("zoom", zoomed ? "0" : "1"); sessionStorage.setItem("skipScene", "1"); } catch (e) {}
+    say(zoomed ? "Leaning back ..." : "Leaning in ...");
+    setTimeout(() => location.reload(), reduced ? 0 : 400);
+    return new Promise(() => {});
+  },
   date: () => say(new Date().toString()),
   echo: (arg) => say(arg || ""),
   sudo: () => say("Nice try."),
@@ -184,7 +232,15 @@ function run(line) {
 
 // ---------- Line editor ----------
 let buf = "", hist = [], hi = 0, busy = true;
-function prompt() { term.write("\n" + PROMPT); buf = ""; busy = false; }
+function prompt() { term.write("\n" + PROMPT); buf = ""; busy = false; runPending(); }
+function runPending() { if (pendingCmd) { const c = pendingCmd; pendingCmd = null; setTimeout(() => typeCmd(c), 50); } }
+// A click on a desk prop: type its command (after the boot or current command, if busy).
+function deskCmd(c) {
+  crt.focus();
+  if (!c) return;
+  if (stopScene() || busy) { pendingCmd = c; return; }
+  typeCmd(c);
+}
 function replaceLine(s) { term.write("\b \b".repeat(buf.length)); buf = s; term.write(s); }
 function submit(line) {
   busy = true; term.write("\n");
@@ -260,6 +316,10 @@ function stopScene() {
   return true;
 }
 container.addEventListener("click", stopScene);
+// "Press any key" works before the visitor has clicked anything (the hidden input has no focus yet).
+document.addEventListener("keydown", (e) => {
+  if (sceneOn && !(e.target.closest && e.target.closest(".xterm-hidden"))) { stopScene(); crt.focus(); }
+});
 if (bar) bar.addEventListener("click", stopScene, true);
 
 // ---------- Boot ----------
@@ -272,7 +332,10 @@ const BANNER = [
 (async () => {
   const dataReady = loadData();
   root.classList.add("term-ready");
-  await playScene(term.cols < 30 ? "tap to start" : touch ? "srmrox - tap to start" : "srmrox - press any key");
+  if (!touch) crt.focus();
+  let skip = false;
+  try { skip = sessionStorage.getItem("skipScene") === "1"; sessionStorage.removeItem("skipScene"); } catch (e) {}
+  if (!skip) await playScene(term.cols < 30 ? "tap to start" : touch ? "srmrox - tap to start" : "srmrox - press any key");
   await dataReady;
   const boot = ["SRMROX BIOS v1.0", "Memory test ... OK", "Loading projects ... " + data.projects.length + " found", ""];
   for (const l of boot) { say(wrap(l)); if (!reduced) await sleep(180); }
@@ -280,8 +343,10 @@ const BANNER = [
   say();
   say(wrap(data.intro || "Welcome."));
   say(wrap("Type 'help' to see what you can do."));
+  if (desk) desk.setProjects(data.projects);
   busy = false; buf = "";
   term.write("\n" + PROMPT);
+  runPending();
   if (!touch) crt.focus();
   root.classList.add("term-ready");
 })();

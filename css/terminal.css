@@ -46,3 +46,10 @@ html.term #term canvas { display: block; }
 
 #term-toggle { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-shadow: inherit; cursor: pointer; }
 #term-toggle:hover { color: var(--hover); }
+
+/* ---------- 3D desk scene (big screens), built by src/room3d.js ---------- */
+#desk { display: none; }
+html.desk body { background: #07090a; }
+html.desk #desk { display: block; position: fixed; inset: 0; z-index: 0; }
+html.desk #desk canvas { display: block; }
+html.desk #term { z-index: 1; border-radius: 0; box-shadow: none; background: #0a0f05; }

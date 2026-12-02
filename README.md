@@ -73,6 +73,12 @@ index.html opens as a retro CRT terminal, like remojansen.com. It uses
   and the bio from about.html. Edit the HTML; the terminal follows. (This needs a web server.
   Opened as a plain file, it uses only what is on index.html.)
 - Commands: help, about, projects, open <n>, contact, log, ls, cat <file>, scene, clear, gui/exit.
+- Big screens (mouse, window at least 1100 x 640): a 3D room built with three.js (src/room3d.js). The live
+  terminal is laid over the 3D monitor glass. Props are CC0 models in models/ (see models/SOURCES.md); src/props.js
+  lists them with the zones they may go in, and they are placed at random on every visit.
+  Click the cork-board cards, floppy disks, notebook, photo, books, lamp, sticky note or power button.
+  `zoom` switches to the full-screen CRT and back.
+  Phones and small windows keep the full-screen CRT.
 - On load it plays an animated ASCII sunset (src/scene.js). Any key or tap closes it; `scene` replays it.
 - Phones get a row of command buttons. Tap the screen to open the keyboard.
 - Fallback: no WebGL, a script error, or a visitor typing `gui` shows the plain site
