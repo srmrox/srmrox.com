@@ -6,7 +6,9 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { PROPS, ZONES } from "./props.js";
+import { PROPS, ZONES, RIG } from "./props.js";
+import { pickWindow } from "./windows.js";
+import { timeIn } from "./place.js";
 
 export function wantDesk() {
   const fine = matchMedia("(pointer: fine)").matches;
@@ -16,7 +18,14 @@ export function wantDesk() {
 // ---------- Room measurements (metres) ----------
 const DESK_Y = 0.75, DESK_W = 1.7, DESK_D = 0.74, WALL_Z = -0.76;
 const SILL_Y = 0.97;
-const GLASS = { w: 0.46, h: 0.345, x: 0, y: 1.045, z: -0.169 };   // monitor glass (terminal goes here)
+// Monitor glass (the terminal goes here). Its width follows the monitor model's screen shape.
+const GLASS = { w: 0.46, h: 0.3, x: 0, y: 1.045, z: -0.169 };
+if (RIG.monitor && RIG.monitor.screen) {
+  const sc = RIG.monitor.screen;
+  GLASS.w = GLASS.h * sc.w / sc.h;
+  if (RIG.monitor.base != null) GLASS.y = DESK_Y + (sc.center[1] - RIG.monitor.base) * GLASS.h / sc.h;
+}
+const INSET = 0.985;   // keep the terminal a little inside the glass edge
 const CAM = { pos: new THREE.Vector3(0, 1.22, 0.98), look: new THREE.Vector3(0, 1.02, -0.4), fov: 42 };
 
 const FONT = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -114,7 +123,7 @@ function buildRoom(scene) {
   const bar = (w, h, x, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), frameMat); m.position.set(x, y, WALL_Z + 0.02); m.castShadow = true; scene.add(m); };
   bar(win.w + 0.08, 0.05, win.x, win.y + win.h / 2); bar(win.w + 0.08, 0.05, win.x, win.y - win.h / 2);
   bar(0.05, win.h, win.x - win.w / 2, win.y); bar(0.05, win.h, win.x + win.w / 2, win.y);
-  bar(0.03, win.h, win.x, win.y); bar(win.w, 0.03, win.x, win.y + 0.08);
+  bar(win.w, 0.03, win.x, win.y + 0.16);   // one cross bar, high, so the view's landmark stays clear
   const sill = new THREE.Mesh(new THREE.BoxGeometry(win.w + 0.16, 0.03, 0.12), frameMat);
   sill.position.set(win.x, SILL_Y - 0.015, WALL_Z + 0.06); sill.receiveShadow = sill.castShadow = true; scene.add(sill);
 
@@ -152,7 +161,7 @@ function buildRoom(scene) {
     card.userData = { cmd, title: "Run '" + cmd + "'", hover: "lift" };
     board.add(card); clickables.push(card);
   });
-  return { clickables };
+  return { clickables, night };
 }
 
 function buildMonitor(scene) {
@@ -186,12 +195,73 @@ function buildMonitor(scene) {
   const note = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.075), std(0xffffff, 0.9, 0, { map: noteTexture(["type", "help"]) }));
   note.position.set(fw / 2 - 0.02, cy + fh / 2 - 0.04, frontZ + 0.002); note.rotation.z = -0.12;
   note.userData = { cmd: "help", title: "Run 'help'", hover: "lift" }; g.add(note);
-  // Screen light on the desk and wall
-  // Screen light: a wide spot just in front of the glass, so it lights the desk and room but not the case itself.
+  return { clickables: [power, note] };
+}
+
+// Screen light: a wide spot just in front of the glass, so it lights the desk and room but not the case itself.
+function screenGlow(scene) {
   const glow = new THREE.SpotLight(0xa8e070, 2.2, 2.5, 1.2, 1, 1.6);
   glow.position.set(0, GLASS.y, GLASS.z + 0.015); glow.target.position.set(0, DESK_Y, 0.6);
   scene.add(glow, glow.target);
-  return { clickables: [power, note], glow };
+  return glow;
+}
+
+function loadPart(loader, cfg) {
+  if (!cfg || !cfg.file) return Promise.reject(new Error("no part"));
+  return loader.loadAsync("models/" + cfg.file).then((g) => {
+    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    return g.scene;
+  });
+}
+
+// Scale and turn a model; returns { holder, inner, size } with the model's base centred on the holder.
+function fitPart(obj, cfg, scale) {
+  const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3());
+  const s = scale || (cfg.w ? cfg.w / Math.max(size.x, size.z) : cfg.h ? cfg.h / size.y : 1);
+  obj.scale.setScalar(s);
+  const c = box.getCenter(new THREE.Vector3());
+  obj.position.set(-c.x * s, -box.min.y * s, -c.z * s);
+  const holder = new THREE.Group(); holder.add(obj);
+  holder.rotation.y = (cfg.face || 0) + (cfg.yaw ? rand(-cfg.yaw, cfg.yaw) : 0);
+  return { holder, s, box };
+}
+
+function placeOnDesk(scene, obj, cfg) {
+  const { holder } = fitPart(obj, cfg);
+  holder.position.set(cfg.at[0], DESK_Y, cfg.at[1]);
+  scene.add(holder);
+}
+
+// Put the monitor model so its screen sits exactly on GLASS (where the terminal is drawn).
+function placeMonitor(scene, obj, cfg, clickables) {
+  const sc = cfg.screen, s = GLASS.h / sc.h;
+  obj.scale.setScalar(s);
+  const holder = new THREE.Group(); holder.add(obj); holder.rotation.y = cfg.face || 0;
+  const centre = new THREE.Vector3(...sc.center).multiplyScalar(s).applyAxisAngle(new THREE.Vector3(0, 1, 0), holder.rotation.y);
+  holder.position.set(GLASS.x - centre.x, GLASS.y - centre.y, GLASS.z - centre.z);
+  scene.add(holder);
+  // Things stuck on the case are placed in model units, facing out of the screen (+x in the model).
+  const front = (w, h, c, mat) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.set(...c); m.rotation.y = Math.PI / 2; obj.add(m); return m;
+  };
+  // Dark glass under the terminal, so the model's own screen picture never shows at the edges.
+  front(sc.w * 1.02, sc.h * 1.02, [sc.center[0] + 0.03, sc.center[1], sc.center[2]], new THREE.MeshBasicMaterial({ color: 0x050704 }));
+  if (cfg.badge) {
+    const b = cfg.badge;
+    front(b.w, b.h, b.center, new THREE.MeshStandardMaterial({ roughness: 0.6,
+      map: canvasTex(256, 64, (c, w, h) => { c.fillStyle = "#8f8a77"; c.fillRect(0, 0, w, h); c.fillStyle = "#2b2a19"; c.font = `bold 30px ${FONT}`; c.fillText("SRMROX VT-80", 14, 42); }) }));
+  }
+  if (cfg.power) {
+    const p = cfg.power;
+    const btn = front(p.r * 2.4, p.r * 2.4, p.center, new THREE.MeshBasicMaterial({ visible: false }));
+    btn.userData = { cmd: "scene", title: "Screensaver" }; clickables.push(btn);
+  }
+  // Sticky note on the top right of the case
+  const box = new THREE.Box3().setFromObject(holder);
+  const note = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.075), std(0xffffff, 0.9, 0, { map: noteTexture(["type", "help"]) }));
+  note.position.set(box.max.x - 0.05, box.max.y - 0.05, box.max.z + 0.002); note.rotation.z = -0.12;
+  note.userData = { cmd: "help", title: "Run 'help'", hover: "lift" }; scene.add(note); clickables.push(note);
 }
 
 function buildKeyboard(scene) {
@@ -254,6 +324,25 @@ function buildDisks(projects) {
   return { group: g, disks };
 }
 
+// Wall clock hands: put each hand on a pivot at the dial centre so it turns around the centre.
+// hands = { hour: [nodeName, restAngle], ... }; restAngle = where the hand points in the model,
+// in degrees clockwise from 12.
+function clockHands(obj, hands) {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  obj.traverse((o) => { if (o.isMesh && !Object.values(hands).some(([n]) => o.name === n || (o.parent && o.parent.name === n))) box.expandByObject(o); });
+  const centre = obj.worldToLocal(box.getCenter(new THREE.Vector3()));
+  const out = {};
+  for (const [key, [name, rest]] of Object.entries(hands)) {
+    const hand = obj.getObjectByName(name);
+    if (!hand) continue;
+    const pivot = new THREE.Group(); pivot.position.copy(centre); obj.add(pivot);
+    pivot.updateMatrixWorld(true); pivot.attach(hand);
+    out[key] = { pivot, rest };
+  }
+  return out;
+}
+
 // ---------- Placement ----------
 function zoneSurfaceY(z) { return z.y === "desk" ? DESK_Y : z.y === "sill" ? SILL_Y : z.y || 0; }
 function placeAll(items, placed) {
@@ -277,7 +366,7 @@ function placeAll(items, placed) {
 }
 
 // ---------- Main ----------
-export function buildRoom3D({ onCmd, reduced, onView }) {
+export function buildRoom3D({ onCmd, reduced, onView, place }) {
   const root = document.documentElement;
   const holder = document.createElement("div");
   holder.id = "desk"; holder.setAttribute("aria-hidden", "true");
@@ -306,9 +395,9 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
   moon.shadow.bias = -0.0005; scene.add(moon, moon.target);
 
   const room = buildRoom(scene);
-  const mon = buildMonitor(scene);
-  const kb = buildKeyboard(scene);
-  let clickables = [...room.clickables, ...mon.clickables];
+  const glow = screenGlow(scene);
+  let kb = null;
+  let clickables = [...room.clickables];
 
   // Lamp light (moves to wherever the lamp lands)
   const lampLight = new THREE.SpotLight(0xffc27a, 6, 2.2, 0.75, 0.6, 1.4);
@@ -323,6 +412,7 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
   const placed = [
     { x: 0, z: -0.42, r: 0.3 },      // monitor
     { x: 0, z: -0.08, r: 0.24 },     // keyboard
+    { x: 0.33, z: -0.06, r: 0.07 },  // mouse
     { x: 0.7, y: 1.28, r: 0.26, wall: true }, // cork board
     { x: -0.86, y: 1.4, r: 0.42, wall: true }, // window
   ];
@@ -331,7 +421,14 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
 
   const mug = buildMug(); mug.rotation.y = rand(0, Math.PI * 2);
   let disks = null;
-  const loaded = Promise.all(chosen.map((p) => loader.loadAsync("models/" + p.file).then((gltf) => {
+  // The computer (src/props.js RIG). If a part fails to load, the built-in version stands in.
+  const rigLoaded = Promise.all([
+    loadPart(loader, RIG.monitor).then((m) => placeMonitor(scene, m, RIG.monitor, clickables)).catch(() => clickables.push(...buildMonitor(scene).clickables)),
+    loadPart(loader, RIG.keyboard).then((k) => placeOnDesk(scene, k, RIG.keyboard)).catch(() => { kb = buildKeyboard(scene); }),
+    loadPart(loader, RIG.mouse).then((m) => placeOnDesk(scene, m, RIG.mouse)).catch(() => {}),
+  ]).then(() => { dirty = true; });
+
+  const loaded = Promise.all([rigLoaded, ...chosen.map((p) => loader.loadAsync("models/" + p.file).then((gltf) => {
     const obj = gltf.scene;
     obj.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3());
@@ -346,13 +443,9 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
     holderObj.rotation.y = (p.face || 0) + (p.wall ? 0 : rand(-(p.yaw ?? 0.6), p.yaw ?? 0.6));
     const r = p.r || Math.max(size.x, size.z) * s * 0.55;
     if (p.cmd) holderObj.traverse((o) => (o.userData = { cmd: p.cmd, title: p.title, hover: "lift", root: holderObj }));
-    if (p.kind === "clock") {
-      const hh = obj.getObjectByProperty("name", "wall_clock_hour_hand") || null;
-      const mm = obj.getObjectByProperty("name", "wall_clock_minute_hand") || null;
-      clockParts = { hh, mm };
-    }
+    if (p.kind === "clock" && p.hands) clockParts = clockHands(obj, p.hands);
     return { p, obj: holderObj, r, wall: !!p.wall };
-  }).catch(() => null))).then((list) => {
+  }).catch(() => null))]).then(([, ...list]) => {
     list = list.filter(Boolean);
     // Big things first, so small ones fill the gaps.
     list.sort((a, b) => (a.p.id === "lamp" ? -1 : b.p.id === "lamp" ? 1 : b.r - a.r));
@@ -373,14 +466,35 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
     dirty = true;
   });
 
+  // Wall clock shows the visitor's local time (time zone from the IP guess, else the browser's).
+  let tz = "";
   function setClock() {
     if (!clockParts) return;
-    const d = new Date();
-    if (clockParts.mm) clockParts.mm.rotation.z = -(d.getMinutes() / 60) * Math.PI * 2;
-    if (clockParts.hh) clockParts.hh.rotation.z = -((d.getHours() % 12) / 12 + d.getMinutes() / 720) * Math.PI * 2;
+    const t = timeIn(tz);
+    const turn = (part, frac) => { if (part) part.pivot.rotation.z = -(frac * 360 - part.rest) * Math.PI / 180; };
+    turn(clockParts.second, t.s / 60);
+    turn(clockParts.minute, (t.m + t.s / 60) / 60);
+    turn(clockParts.hour, ((t.h % 12) + t.m / 60) / 12);
     dirty = true;
   }
-  setInterval(setClock, 30000);
+  setInterval(setClock, reduced ? 30000 : 1000);
+
+  // View out of the window: a landmark from the visitor's city or country.
+  const texLoader = new THREE.TextureLoader();
+  let view = null;
+  function setPlace(pl) {
+    if (!pl) return;
+    if (pl.tz) { tz = pl.tz; setClock(); }
+    const w = pickWindow(pl);
+    if (!w || (view && view.id === w.id)) return;
+    view = w;
+    texLoader.load("images/window/" + w.id + ".webp?v=1", (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      room.night.material.map = tex; room.night.material.needsUpdate = true;
+      dirty = true;
+    });
+  }
+  if (place) Promise.resolve(place).then(setPlace).catch(() => {});
 
   // ----- Camera, parallax, render on demand -----
   let dirty = true, mx = 0, my = 0, cx = 0, cy = 0, raf = 0;
@@ -428,7 +542,7 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
     }
     onCmd(o ? o.userData.cmd : null);
   });
-  document.addEventListener("keydown", (e) => { if (root.classList.contains("desk")) { kb.press(e.key); dirty = true; } });
+  document.addEventListener("keydown", (e) => { if (root.classList.contains("desk")) { if (kb) kb.press(e.key); dirty = true; } });
 
   // ----- Public -----
   const corner = new THREE.Vector3();
@@ -438,6 +552,7 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
   };
   return {
     loaded,
+    setPlace,
     layout() {
       renderer.setSize(innerWidth, innerHeight);
       camera.aspect = innerWidth / innerHeight;
@@ -450,7 +565,8 @@ export function buildRoom3D({ onCmd, reduced, onView }) {
     // Glass corners in window pixels: top-left, top-right, bottom-left, bottom-right.
     screenCorners() {
       camera.updateMatrixWorld();
-      const L = GLASS.x - GLASS.w / 2, R = GLASS.x + GLASS.w / 2, T = GLASS.y + GLASS.h / 2, B = GLASS.y - GLASS.h / 2;
+      const hw = GLASS.w * INSET / 2, hh = GLASS.h * INSET / 2;
+      const L = GLASS.x - hw, R = GLASS.x + hw, T = GLASS.y + hh, B = GLASS.y - hh;
       return [proj(L, T), proj(R, T), proj(L, B), proj(R, B)];
     },
     setProjects(list) {

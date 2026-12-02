@@ -5,6 +5,7 @@ import { CRTTerminal } from "cool-retro-term-renderer";
 import { Terminal } from "@xterm/xterm";
 import { renderScene } from "./scene.js";
 import { wantDesk, buildRoom3D, quadTransform } from "./room3d.js";
+import { guessPlace } from "./place.js";
 
 const root = document.documentElement;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -75,7 +76,7 @@ function placeTerm() {
   container.style.transform = quadTransform(termBox.w, termBox.h, desk.screenCorners());
 }
 if (wantDesk()) {
-  try { desk = buildRoom3D({ reduced, onCmd: (c) => deskCmd(c), onView: placeTerm }); } catch (e) { desk = null; }
+  try { desk = buildRoom3D({ reduced, onCmd: (c) => deskCmd(c), onView: placeTerm, place: guessPlace() }); } catch (e) { desk = null; }
 }
 function sizeTerm() {
   const onDesk = !!desk && !zoomed && wantDesk();
@@ -166,10 +167,16 @@ const commands = {
      ["scene", "watch the sunset"], ["clear", "clear the screen"], ["gui", "switch to the plain website"]]
       .forEach(([c, d]) => say(term.cols >= 40 ? "  " + pad(c, 16) + d : "  " + c + "\n" + wrap(d, "    ")));
     if (desk) say("  " + pad("zoom", 16) + "lean in to the screen (and back)");
+    if (desk) say("  " + pad("credits", 16) + "who made the 3D models");
     if (touch) { say(); say(wrap("Tip: tap the buttons below, or tap the screen to type.")); }
     if (root.classList.contains("desk")) { say(); say(wrap("Tip: click things in the room: the cards on the wall, the disks and the notebook on the desk.")); }
   },
   about: () => { data.about.forEach((p) => say(wrap(p)) || say()); },
+  credits: () => {
+    say(wrap("Computer, keyboard, mouse, tower and speaker: \"CRT Monitor Retro\" by Ethica, CC-BY-4.0, https://sketchfab.com/3d-models/crt-monitor-retro-f0842cb117a343e6b0261cb2bf0d3399 (split into parts, logos removed)."));
+    say(); say(wrap("Lamp, plants, clocks, books, frame, cassette player, camera, notebook and pot: Poly Haven, CC0, https://polyhaven.com"));
+    say(); say(wrap("Views out of the window: made with Z-Image in ComfyUI. Code: GPL-3.0, cool-retro-term-renderer, three.js, xterm.js."));
+  },
   whoami: () => say("guest. Shahrukh is the one who built this. Try 'about'."),
   projects: () => {
     data.projects.forEach((p, i) => {
@@ -211,7 +218,12 @@ const commands = {
     setTimeout(() => location.reload(), reduced ? 0 : 400);
     return new Promise(() => {});
   },
-  date: () => say(new Date().toString()),
+  date: async () => {
+    const pl = await guessPlace();
+    let t = new Date().toString();
+    try { t = new Date().toLocaleString("en-GB", { timeZone: pl.tz || undefined, dateStyle: "full", timeStyle: "short" }); } catch (e) {}
+    say(t + (pl.city ? "  (" + pl.city + (pl.cc ? ", " + pl.cc : "") + ", roughly)" : ""));
+  },
   echo: (arg) => say(arg || ""),
   sudo: () => say("Nice try."),
   gui: () => {

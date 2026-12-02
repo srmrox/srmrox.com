@@ -15,6 +15,27 @@
 //   cmd     terminal command to run on click (optional)
 //   title   hover text (optional)
 //   r       footprint radius in metres, to keep things apart (default: from model size)
+//   hands   clock only: { hour|minute|second: [node name, angle it points at in the model, degrees from 12] }
+//           (optimize clocks with --join false so the hands stay separate)
+// The computer: fixed spots, one model per part. Swap a part by changing its file
+// (and, for the monitor, where its screen is in the model).
+//   face    base direction in radians (turns the model's front to the viewer)
+//   w       size in metres of the longest side across the desk
+//   at      [x, z] spot on the desk, metres from the centre (z grows toward the viewer)
+//   monitor.screen  centre [x, y, z], width and height of the glass in model units;
+//                   the model is scaled and placed so this lines up with the terminal.
+//   monitor.badge / monitor.power  optional spots (model units) for a name plate and the power button.
+export const RIG = {
+  monitor: {
+    file: "pc_monitor.glb", face: -Math.PI / 2,
+    screen: { center: [0.98, 13.77, 3.765], w: 5.87, h: 4.14 }, base: 9.38,   // base = model y of the stand's bottom
+    badge: { center: [1.39, 10.77, 6.94], w: 1.7, h: 0.42 },
+    power: { center: [1.39, 10.97, 5.725], r: 0.35 },
+  },
+  keyboard: { file: "pc_keyboard.glb", face: -Math.PI / 2, w: 0.46, at: [0, -0.07] },
+  mouse: { file: "pc_mouse.glb", face: -Math.PI / 2, w: 0.09, at: [0.33, -0.06], yaw: 0.25 },
+};
+
 export const PROPS = [
   { id: "lamp", file: "desk_lamp_arm_01.glb", zones: ["deskLeft", "deskRight"], h: 0.46, chance: 1, cmd: "lamp", title: "Lamp on/off", face: -Math.PI / 2, yaw: 0.3 },
   { id: "succulent", file: "potted_plant_04.glb", zones: ["deskLeft", "deskRight", "sill"], h: 0.2, chance: 0.9 },
@@ -26,7 +47,10 @@ export const PROPS = [
   { id: "notebook", file: "binder_notebook.glb", zones: ["deskLeft", "deskRight"], w: 0.26, chance: 0.5, cmd: "projects", title: "Project notebook" },
   { id: "penpot", file: "ceramic_pot.glb", zones: ["deskLeft", "deskRight", "sill"], h: 0.09, chance: 0.5 },
   { id: "plant", file: "potted_plant_02.glb", zones: ["deskLeft", "deskRight"], h: 0.34, chance: 0.5 },
-  { id: "clock", file: "wall_clock.glb", zones: ["wallRight", "wallTop"], w: 0.2, chance: 0.9, wall: true, kind: "clock" },
+  { id: "tower", file: "pc_tower.glb", zones: ["deskLeft", "deskRight"], h: 0.3, chance: 0.6, face: -Math.PI / 2, yaw: 0.25, cmd: "scene", title: "Screensaver" },
+  { id: "speaker", file: "pc_speaker.glb", zones: ["deskLeft", "deskRight"], h: 0.15, chance: 0.7, face: -Math.PI / 2, yaw: 0.3 },
+  { id: "clock", file: "wall_clock.glb", zones: ["wallRight", "wallTop"], w: 0.2, chance: 0.9, wall: true, kind: "clock",
+    hands: { hour: ["wall_clock_hours_hand", 306.8], minute: ["wall_clock_minute_hand", 57], second: ["wall_clock_second_hand", 170.5] } },
 ];
 
 // Zones. Desk and floor zones are rectangles on the ground (x and z, metres);
@@ -35,6 +59,6 @@ export const ZONES = {
   deskLeft:  { y: "desk", x: [-0.74, -0.36], z: [-0.6, -0.16] },
   deskRight: { y: "desk", x: [0.36, 0.74], z: [-0.6, -0.16] },
   sill:      { y: "sill", x: [-0.9, -0.66], z: [-0.7, -0.66] },
-  wallRight: { x: [0.62, 0.82], y: [1.58, 1.66] },
-  wallTop:   { x: [-0.35, 0.35], y: [1.5, 1.6] },
+  wallRight: { x: [0.62, 0.82], y: [1.55, 1.58] },
+  wallTop:   { x: [-0.3, 0.3], y: [1.48, 1.56] },
 };
