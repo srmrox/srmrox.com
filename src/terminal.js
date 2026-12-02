@@ -3,6 +3,7 @@
 // This file is GPL-3.0 too. Build: npm run build  ->  js/terminal.bundle.js
 import { CRTTerminal } from "cool-retro-term-renderer";
 import { Terminal } from "@xterm/xterm";
+import { renderScene } from "./scene.js";
 
 const root = document.documentElement;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -52,6 +53,11 @@ async function loadData() {
 
 // ---------- Screen ----------
 const container = document.getElementById("term");
+// ---------- Look: phosphor-green CRT in a khaki plastic monitor ----------
+const PHOSPHOR = "#c3ef7c";   // lime-green P1 phosphor
+const SCREEN = "#0a0f05";     // dark olive glass
+const BEZEL = [0.20, 0.22, 0.12]; // khaki plastic, matches css/terminal.css
+
 // Big screens: draw the screen smaller and scale it up, so text stays readable
 // (the renderer uses a fixed font size). Render resolution is raised to match, so it stays sharp.
 const scale = () => Math.min(2, Math.max(1, innerWidth / 1400));
@@ -59,33 +65,41 @@ const realDpr = window.devicePixelRatio || 1;
 let s = scale();
 try { Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => realDpr * s }); } catch (e) {}
 function sizeTerm() {
-  container.style.transform = ""; container.style.width = ""; container.style.height = "";
-  const h = container.getBoundingClientRect().height || innerHeight;
+  // Thick plastic bezel around the glass (painted by CSS on the page behind it).
+  const bar = touch ? 52 : 0;
+  const b = Math.round(Math.max(10, Math.min(innerWidth, innerHeight) * (touch ? 0.03 : 0.045)));
   s = scale();
-  container.style.width = innerWidth / s + "px";
-  container.style.height = h / s + "px";
-  container.style.transformOrigin = "0 0";
-  container.style.transform = s > 1 ? "scale(" + s + ")" : "";
+  Object.assign(container.style, {
+    left: b + "px", top: b + "px", right: "auto", bottom: "auto",
+    width: (innerWidth - 2 * b) / s + "px",
+    height: (innerHeight - 2 * b - bar) / s + "px",
+    transformOrigin: "0 0",
+    transform: s > 1 ? "scale(" + s + ")" : "",
+  });
 }
 sizeTerm();
 window.addEventListener("resize", sizeTerm); // runs before the renderer's own resize handler
 
-// CRT look. Tuned for sharp, readable text: little jitter, wobble and ghosting.
 const crt = new CRTTerminal({
   container,
-  fontColor: "#2bbc8a",          // same green as the plain site
-  screenCurvature: 0.25,
-  bloom: 0.35,
-  brightness: 0.55,
+  fontColor: PHOSPHOR,
+  backgroundColor: SCREEN,
+  screenCurvature: 0.3,
+  bloom: 0.6,
+  brightness: 0.58,
+  ambientLight: 0.06,
   rgbShift: 0,
   flickering: reduced ? 0 : 0.04,
   horizontalSync: reduced ? 0 : 0.015,
   jitter: reduced ? 0 : 0.02,
-  staticNoise: reduced ? 0.02 : 0.05,
-  glowingLine: reduced ? 0 : 0.1,
-  burnIn: 0.05,
-  rasterizationIntensity: 0.4,
+  staticNoise: reduced ? 0.03 : 0.07,
+  glowingLine: reduced ? 0 : 0.12,
+  burnIn: 0.08,
+  rasterizationMode: 2,          // dot-matrix pixels, like the reference
+  rasterizationIntensity: 0.55,
 });
+// Paint the renderer's thin frame in the same khaki as the CSS bezel.
+try { crt.terminalFrame.uniforms.frameColor.value.set(BEZEL[0], BEZEL[1], BEZEL[2], 1); } catch (e) {}
 
 const term = new Terminal({ cols: 80, rows: 24, scrollback: 1000, convertEol: true });
 const hidden = document.createElement("div");
@@ -120,7 +134,7 @@ const commands = {
     say("Commands:");
     [["about", "who I am"], ["projects", "list my projects"], ["open <n>", "open project number n"],
      ["contact", "where to find me"], ["log", "recent updates"], ["ls / cat <file>", "browse files"],
-     ["clear", "clear the screen"], ["gui", "switch to the plain website"]]
+     ["scene", "watch the sunset"], ["clear", "clear the screen"], ["gui", "switch to the plain website"]]
       .forEach(([c, d]) => say(term.cols >= 40 ? "  " + pad(c, 16) + d : "  " + c + "\n" + wrap(d, "    ")));
     if (touch) { say(); say(wrap("Tip: tap the buttons below, or tap the screen to type.")); }
   },
@@ -148,6 +162,7 @@ const commands = {
   ls: () => say(Object.keys(FILES).join("   ")),
   cat: (arg) => (FILES[arg] ? commands[FILES[arg]]() : say(`cat: ${arg || ""}: No such file`)),
   clear: () => term.clear(),
+  scene: async () => { await playScene(touch ? "tap to return" : "press any key"); },
   date: () => say(new Date().toString()),
   echo: (arg) => say(arg || ""),
   sudo: () => say("Nice try."),
@@ -163,7 +178,7 @@ function run(line) {
   const [cmd, ...rest] = line.trim().split(/\s+/);
   if (!cmd) return;
   const fn = commands[cmd.toLowerCase()];
-  if (fn) fn(rest.join(" "));
+  if (fn) return fn(rest.join(" "));
   else say(`${cmd}: command not found. Type 'help'.`);
 }
 
@@ -174,9 +189,10 @@ function replaceLine(s) { term.write("\b \b".repeat(buf.length)); buf = s; term.
 function submit(line) {
   busy = true; term.write("\n");
   if (line.trim()) { hist.push(line); hi = hist.length; }
-  run(line); prompt();
+  Promise.resolve(run(line)).then(prompt, prompt);
 }
 term.onData((d) => {
+  if (stopScene()) return;
   if (busy) return;
   if (d === "\r") return submit(buf);
   if (d === "\x7f" || d === "\b") { if (buf) { buf = buf.slice(0, -1); term.write("\b \b"); } return; }
@@ -213,6 +229,39 @@ if (bar) bar.addEventListener("click", (e) => {
   if (b) typeCmd(b.dataset.cmd);
 });
 
+// ---------- ASCII scene (full screen, until a key or tap) ----------
+let sceneOn = false, sceneDone = null;
+// Hide the cursor block while the scene plays (the renderer draws it otherwise).
+try {
+  const tt = crt.getTerminalText(), setVis = tt.setCursorVisible.bind(tt);
+  tt.setCursorVisible = (v) => setVis(sceneOn ? false : v);
+} catch (e) {}
+function playScene(caption) {
+  return new Promise((resolve) => {
+    sceneOn = true; sceneDone = resolve;
+    term.write("\x1b[?1049h\x1b[?25l");              // alternate screen, hide cursor
+    const t0 = performance.now();
+    const frame = () => {
+      if (!sceneOn) return;
+      const t = reduced ? 3 : (performance.now() - t0) / 1000;
+      const lines = renderScene(term.cols, term.rows, t, caption);
+      term.write("\x1b[H" + lines.join("\r\n"));
+      if (!reduced) setTimeout(() => requestAnimationFrame(frame), 66);   // about 15 fps
+    };
+    frame();
+  });
+}
+function stopScene() {
+  if (!sceneOn) return false;
+  sceneOn = false;
+  term.write("\x1b[?25h\x1b[?1049l");               // back to the normal screen
+  try { crt.getTerminalText().setCursorVisible(true); } catch (e) {}
+  const done = sceneDone; sceneDone = null; if (done) done();
+  return true;
+}
+container.addEventListener("click", stopScene);
+if (bar) bar.addEventListener("click", stopScene, true);
+
 // ---------- Boot ----------
 const BANNER = [
   "  ___ _ __ _ __ ___  _ __ _____  __",
@@ -221,7 +270,10 @@ const BANNER = [
   " |___/_|  |_| |_| |_|_|  \\___/_/\\_\\",
 ];
 (async () => {
-  await loadData();
+  const dataReady = loadData();
+  root.classList.add("term-ready");
+  await playScene(term.cols < 30 ? "tap to start" : touch ? "srmrox - tap to start" : "srmrox - press any key");
+  await dataReady;
   const boot = ["SRMROX BIOS v1.0", "Memory test ... OK", "Loading projects ... " + data.projects.length + " found", ""];
   for (const l of boot) { say(wrap(l)); if (!reduced) await sleep(180); }
   if (term.cols >= 38) BANNER.forEach((l) => say(l)); else say("srmrox");

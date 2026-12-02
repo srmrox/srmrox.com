@@ -35,13 +35,13 @@
     background: radial-gradient(ellipse at center,
       rgba(0, 0, 0, 0) 55%,
       rgba(0, 0, 0, var(--crt-vignette)) 100%),
-      rgba(16, 24, 20, var(--crt-flicker));
+      rgba(20, 28, 10, var(--crt-flicker));
     animation: crt-flicker 6s steps(1) infinite;
   }
   /* Phosphor glow and colour fringe on all text */
   html.crt body {
     text-shadow:
-      0 0 6px rgba(43, 188, 138, var(--crt-glow)),
+      0 0 6px rgba(195, 239, 124, var(--crt-glow)),
       var(--crt-fringe) 0 0 rgba(255, 60, 90, .3),
       calc(var(--crt-fringe) * -1) 0 0 rgba(0, 200, 255, .3);
   }
