@@ -13,7 +13,7 @@ import { buildUSKeyboard } from "./keyboard.js";
 
 export function wantDesk() {
   const fine = matchMedia("(pointer: fine)").matches;
-  return fine && innerWidth >= 1100 && innerHeight >= 640 && innerWidth / innerHeight >= 1.25;
+  return fine && innerWidth >= 600 && innerHeight >= 420;
 }
 
 // ---------- Room measurements (metres) ----------
@@ -28,6 +28,17 @@ if (RIG.monitor && RIG.monitor.screen) {
 }
 const INSET = 0.985;   // keep the terminal a little inside the glass edge
 const CAM = { pos: new THREE.Vector3(0, 1.22, 0.98), look: new THREE.Vector3(0, 1.02, -0.4), fov: 42 };
+// Framing: the monitor glass fills this share of the window's height (and at most this share of its width).
+// The camera backs off along its usual direction until both hold, so the screen stays the focus on any window shape.
+const FRAME = { h: 0.44, w: 0.6 };
+const AIM = new THREE.Vector3(GLASS.x, GLASS.y - 0.05, GLASS.z);
+const DIR = CAM.pos.clone().sub(CAM.look).normalize();
+function camBase(aspect) {
+  const t = Math.tan(THREE.MathUtils.degToRad(CAM.fov / 2));
+  const d = Math.max(GLASS.h / FRAME.h / (2 * t), GLASS.w / FRAME.w / (2 * t * aspect));
+  return AIM.clone().addScaledVector(DIR, d);
+}
+const CAM16 = camBase(16 / 9);   // reference spot, used to line up the window view
 
 const FONT = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -153,9 +164,9 @@ function buildRoom(scene) {
   });
   // The view sits BEHIND metres back. It is centred on the line from the camera through the window,
   // and sized so the hole shows most of the picture with a margin for the camera's sway.
-  const BEHIND = 1.0, k = 1 + BEHIND / (CAM.pos.z - WALL_Z), GROW = k * 1.14;
+  const BEHIND = 1.0, k = 1 + BEHIND / (CAM16.z - WALL_Z), GROW = k * 1.18;
   const night = new THREE.Mesh(new THREE.PlaneGeometry(win.w * GROW, win.h * GROW), viewMaterial(nightTexture()));
-  night.position.set(CAM.pos.x + (win.x - CAM.pos.x) * k, CAM.pos.y + (win.y - CAM.pos.y) * k, WALL_Z - BEHIND); scene.add(night);
+  night.position.set(CAM16.x + (win.x - CAM16.x) * k, CAM16.y + (win.y - CAM16.y) * k, WALL_Z - BEHIND); scene.add(night);
   const frameMat = std(0x4a3320, 0.6);
   const bar = (w, h, x, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), frameMat); m.position.set(x, y, WALL_Z + 0.02); m.castShadow = true; scene.add(m); };
   bar(win.w + 0.08, 0.05, win.x, win.y + win.h / 2); bar(win.w + 0.08, 0.05, win.x, win.y - win.h / 2);
@@ -175,7 +186,7 @@ function buildRoom(scene) {
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 
   // Cork board with index cards (click = run command)
-  const board = new THREE.Group(); board.position.set(0.7, 1.28, WALL_Z + 0.015); scene.add(board);
+  const board = new THREE.Group(); board.position.set(0.72, 1.22, WALL_Z + 0.015); scene.add(board);
   const cork = canvasTex(256, 256, (g, w, h) => {
     g.fillStyle = "#7a5b34"; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 6000; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? "40,25,10" : "170,130,80"},${Math.random() * 0.35})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
@@ -468,8 +479,8 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     { x: 0, z: -0.42, r: 0.3 },      // monitor
     { x: 0, z: -0.08, r: 0.24 },     // keyboard
     { x: 0.33, z: -0.06, r: 0.07 },  // mouse
-    { x: 0.7, y: 1.28, r: 0.26, wall: true }, // cork board
-    { x: -0.86, y: 1.4, r: 0.42, wall: true }, // window
+    { x: 0.72, y: 1.22, r: 0.26, wall: true }, // cork board
+    { x: -0.86, y: 1.4, r: 0.36, wall: true }, // window
   ];
   const chosen = PROPS.filter((p) => Math.random() < (p.chance ?? 1));
   let clockParts = null;
@@ -624,13 +635,13 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
   if (place) Promise.resolve(place).then(setPlace).catch(() => {});
 
   // ----- Camera, parallax, render on demand -----
-  let dirty = true, mx = 0, my = 0, cx = 0, cy = 0, raf = 0;
+  let dirty = true, mx = 0, my = 0, cx = 0, cy = 0, raf = 0, base = CAM16.clone();
   function frame() {
     raf = 0;
     cx += (mx - cx) * 0.08; cy += (my - cy) * 0.08;
     const moving = Math.abs(mx - cx) + Math.abs(my - cy) > 0.0005;
-    camera.position.set(CAM.pos.x + cx * 0.08, CAM.pos.y - cy * 0.03, CAM.pos.z);
-    camera.lookAt(CAM.look);
+    camera.position.set(base.x + cx * 0.08, base.y - cy * 0.03, base.z);
+    camera.lookAt(AIM);
     renderer.render(scene, camera);
     dirty = false;
     if (onView) onView();
@@ -697,9 +708,9 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
       renderer.setSize(innerWidth, innerHeight);
       camera.aspect = innerWidth / innerHeight;
       // Keep the monitor the same share of the window on wide and tall screens.
-      camera.fov = CAM.fov * Math.max(1, (16 / 9) / camera.aspect);
+      base = camBase(camera.aspect);
       camera.updateProjectionMatrix();
-      camera.position.copy(CAM.pos); camera.lookAt(CAM.look); camera.updateMatrixWorld();
+      camera.position.copy(base); camera.lookAt(AIM); camera.updateMatrixWorld();
       dirty = true;
     },
     // Glass corners in window pixels: top-left, top-right, bottom-left, bottom-right.

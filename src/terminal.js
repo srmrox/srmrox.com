@@ -249,7 +249,7 @@ const commands = {
      ["contact", "where to find me"], ["log", "recent updates"], ["ls / cat <file>", "browse files"],
      ["scene", "watch the sunset"], ["clear", "clear the screen"], ["gui", "switch to the plain website"]]
       .concat(desk ? [["zoom", "lean in to the screen (and back)"], ["credits", "who made the 3D models"]] : [])
-      .forEach(([c, d]) => say(term.cols >= 40 ? "  " + grn(pad(c, 16)) + d : "  " + grn(c) + "\n" + wrap(d, "    ")));
+      .forEach(([c, d]) => say(18 + d.length <= W() ? "  " + grn(pad(c, 16)) + d : "  " + grn(c) + "\n" + wrap(d, "    ")));
     if (touch) { say(); say(amb(wrap("Tip: tap the buttons below, or tap the screen to type."))); }
     if (root.classList.contains("desk")) { say(); say(amb(wrap("Tip: click things in the room: the cards on the wall, the disks and the notebook on the desk."))); }
   },

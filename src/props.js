@@ -52,7 +52,7 @@ export const PROPS = [
   { id: "plant", file: "potted_plant_02.glb", zones: ["deskLeft", "deskRight"], h: 0.34, chance: 0.5 },
   { id: "tower", file: "pc_tower.glb", zones: ["deskLeft", "deskRight"], h: 0.3, chance: 0.6, face: -Math.PI / 2, yaw: 0.25, cmd: "scene", title: "Screensaver", cable: true },
   { id: "speaker", file: "pc_speaker.glb", zones: ["deskLeft", "deskRight"], h: 0.15, chance: 0.7, face: -Math.PI / 2, yaw: 0.3, cable: true },
-  { id: "clock", file: "wall_clock.glb", zones: ["wallRight", "wallTop"], w: 0.2, chance: 0.9, wall: true, kind: "clock",
+  { id: "clock", file: "wall_clock.glb", zones: ["wallMid"], w: 0.19, chance: 0.9, wall: true, kind: "clock",
     hands: { hour: ["wall_clock_hours_hand", 306.8], minute: ["wall_clock_minute_hand", 57], second: ["wall_clock_second_hand", 170.5] } },
 ];
 
@@ -64,4 +64,5 @@ export const ZONES = {
   sill:      { y: "sill", x: [-0.9, -0.66], z: [-0.7, -0.66] },
   wallRight: { x: [0.62, 0.82], y: [1.55, 1.58] },
   wallTop:   { x: [-0.3, 0.3], y: [1.48, 1.56] },
+  wallMid:   { x: [1.04, 1.06], y: [1.22, 1.28] },   // right of the cork board, in view on wide windows
 };
