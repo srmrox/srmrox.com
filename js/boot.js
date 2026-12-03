@@ -28,9 +28,15 @@
   document.addEventListener("DOMContentLoaded", function () {
     if (useTerm) {
       var s = document.createElement("script");
-      s.src = "js/terminal.bundle.js?v=20261203";
+      s.src = "js/terminal.bundle.js?v=20261204";
       s.onerror = fallback;
       document.body.appendChild(s);
+    }
+    // Desktop "Terminal" icon on the plain site: go back to the terminal.
+    var icons = document.querySelectorAll("[data-term]");
+    for (var i = 0; i < icons.length && gl; i++) {
+      icons[i].parentNode.hidden = false;
+      icons[i].addEventListener("click", function () { try { localStorage.setItem("term", "on"); } catch (e) {} });
     }
     // Footer button on the plain site: go back to the terminal.
     var btn = document.getElementById("term-toggle");

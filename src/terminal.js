@@ -55,10 +55,24 @@ async function loadData() {
 
 // ---------- Screen ----------
 const container = document.getElementById("term");
-// ---------- Look: phosphor-green CRT in a khaki plastic monitor ----------
-const PHOSPHOR = "#c3ef7c";   // lime-green P1 phosphor
-const SCREEN = "#0a0f05";     // dark olive glass
-const BEZEL = [0.20, 0.22, 0.12]; // khaki plastic, matches css/terminal.css
+// ---------- Look: a dark "remote feed" monitor with a few colours (see STYLE.md) ----------
+// The renderer draws one colour. With chromaColor = 1 it keeps the colour of each character,
+// so PHOSPHOR is only a white tint and the real colours are in COLORS below.
+const PHOSPHOR = "#f2fff8";
+const SCREEN = "#020607";     // near-black glass with a blue-green tint
+const BEZEL = [0.07, 0.075, 0.085]; // dark gunmetal plastic, matches css/terminal.css
+// Text colours. ANSI codes in the output pick one: \x1b[3Xm (X = index below), \x1b[0m resets.
+const COLORS = {
+  text: "#c9d8d4",   // default output: pale grey
+  0: "#3a4a4e",      // dim (unused slots, rules)
+  1: "#ff5a4e",      // red: errors
+  2: "#5cff8f",      // green: prompt and typed commands
+  3: "#ffc947",      // amber: warnings, hints
+  4: "#3cc4ff",      // cyan: frames, titles, numbers
+  5: "#ff7ad9",      // pink: sunset scene
+  6: "#ff9a4a",      // orange: sunset scene
+  7: "#eef6f3",      // bright white
+};
 const DESK_FONT = 0.7;   // font size in the 3D room, relative to the renderer's default
 const DESK_SHARP = 2;    // render resolution multiplier in the 3D room
 
@@ -118,26 +132,29 @@ if (root.classList.contains("desk")) {
   globalThis.__crtFontScale = DESK_FONT;
   sharp = DESK_SHARP;
 }
+// CRT: a remote video feed. Flatter glass, more static and sync wobble, colour fringes, scanlines.
 const crt = new CRTTerminal({
   container,
   fontColor: PHOSPHOR,
   backgroundColor: SCREEN,
-  screenCurvature: 0.3,
-  bloom: 0.6,
-  brightness: 0.58,
-  ambientLight: 0.06,
-  rgbShift: 0,
-  flickering: reduced ? 0 : 0.04,
-  horizontalSync: reduced ? 0 : 0.015,
-  jitter: reduced ? 0 : 0.02,
-  staticNoise: reduced ? 0.03 : 0.07,
-  glowingLine: reduced ? 0 : 0.12,
-  burnIn: 0.08,
-  rasterizationMode: 2,          // dot-matrix pixels, like the reference
-  rasterizationIntensity: 0.55,
+  chromaColor: 1,                // keep each character's own colour
+  screenCurvature: 0.12,
+  bloom: 0.75,
+  brightness: 0.46,
+  ambientLight: 0.04,
+  rgbShift: 0,                   // any shift smears the small text badly
+  flickering: reduced ? 0 : 0.07,
+  horizontalSync: reduced ? 0 : 0.03,
+  jitter: reduced ? 0 : 0.015,
+  staticNoise: reduced ? 0.04 : 0.09,
+  glowingLine: reduced ? 0 : 0.18,
+  burnIn: 0.04,
+  rasterizationMode: 1,          // scanlines
+  rasterizationIntensity: 0.6,
+  ...(globalThis.__crtTune || {}),   // for tuning from the browser console before load
 });
 // Paint the renderer's thin frame in the same khaki as the CSS bezel.
-try { const f = desk ? [0.03, 0.035, 0.02] : BEZEL; crt.terminalFrame.uniforms.frameColor.value.set(f[0], f[1], f[2], 1); } catch (e) {}
+try { const f = desk ? [0.02, 0.025, 0.03] : BEZEL; crt.terminalFrame.uniforms.frameColor.value.set(f[0], f[1], f[2], 1); } catch (e) {}
 
 const term = new Terminal({ cols: 80, rows: 24, scrollback: 1000, convertEol: true });
 const hidden = document.createElement("div");
@@ -145,6 +162,57 @@ hidden.className = "xterm-hidden";
 document.body.appendChild(hidden);
 term.open(hidden);
 crt.attachXTerm(term);
+colourText(crt);
+
+// Per-character colour. The library draws all text in white; this draws each cell in its ANSI colour.
+function colourText(crt) {
+  const tt = crt.getTerminalText(), con = crt.connector;
+  if (!tt || !con) return;
+  let colors = [];
+  const cell = term.buffer.active.getNullCell();
+  const pick = (c) => {
+    if (c.isFgPalette()) { const n = c.getFgColor() % 8; return COLORS[n] || COLORS.text; }
+    if (c.isFgRGB()) return "#" + c.getFgColor().toString(16).padStart(6, "0");
+    return COLORS.text;
+  };
+  con.syncBuffer = function () {
+    const b = this.xterm.buffer.active, rows = this.xterm.rows, out = [];
+    colors = [];
+    tt.updateSelectionViewport(b.viewportY);
+    for (let r = 0; r < rows; r++) {
+      const line = b.getLine(b.viewportY + r), row = [];
+      if (line) for (let x = 0; x < line.length; x++) row.push(line.getCell(x, cell) ? pick(cell) : COLORS.text);
+      colors.push(row);
+      out.push(line ? line.translateToString(true) : "");
+    }
+    tt.setText(out.join("\n"));
+  };
+  tt.render = function () {
+    const A = this.ctx, B = this.canvas, g = 12, fam = this.fontLoaded ? '"Terminus", monospace' : "monospace";
+    const bg = "rgb(" + [this.backgroundColor.r, this.backgroundColor.g, this.backgroundColor.b].map((v) => Math.floor(v * 255)).join(",") + ")";
+    const cw = this.charWidth * this.screenScaling, ch = this.charHeight * this.screenScaling, m = this.totalMargin;
+    A.fillStyle = bg; A.fillRect(0, 0, B.width, B.height);
+    A.font = g + "px " + fam; A.textBaseline = "top"; A.imageSmoothingEnabled = false;
+    const lines = this.text.split("\n");
+    const glyph = (e, x, y) => { A.save(); A.translate(x, y); A.scale(this.screenScaling, this.screenScaling); A.fillText(e, 0, 0); A.restore(); };
+    for (let r = 0; r < this.rows; r++) {
+      const L = lines[r] || "", y = m + r * ch, cr = colors[r] || [];
+      for (let c = 0; c < this.cols; c++) {
+        const x = m + c * cw, e = L[c] || "";
+        if (this.isCellSelected(c, r)) { A.fillStyle = "#ffffff"; A.fillRect(x, y, cw, ch); if (e) { A.fillStyle = bg; glyph(e, x, y); } }
+        else if (e && e !== " ") { A.fillStyle = cr[c] || COLORS.text; glyph(e, x, y); }
+      }
+    }
+    if (this.cursorVisible && this.cursorBlinkState && this.cursorRow < this.rows) {
+      const x = m + this.cursorCol * cw, y = m + this.cursorRow * ch;
+      A.fillStyle = COLORS[2]; A.fillRect(x, y, cw, ch);
+      const e = (lines[this.cursorRow] || "")[this.cursorCol];
+      if (e) { A.fillStyle = bg; glyph(e, x, y); }
+    }
+    this.texture.needsUpdate = true;
+  };
+  con.syncBuffer(); tt.render();
+}
 
 // Tap or click the screen to type (opens the keyboard on phones).
 container.addEventListener("click", () => crt.focus());
@@ -164,57 +232,66 @@ function wrap(text, indent = "") {
 }
 const say = (s = "") => term.write(s + "\n");
 const pad = (s, n) => (s + " ".repeat(n)).slice(0, Math.max(n, s.length));
-const PROMPT = "guest@srmrox:~$ ";
+// Colour helpers (see COLORS): dim, red, green, amber, cyan, white.
+const C = (n, t) => "\x1b[3" + n + "m" + t + "\x1b[0m";
+const dim = (t) => C(0, t), red = (t) => C(1, t), grn = (t) => C(2, t), amb = (t) => C(3, t), cyn = (t) => C(4, t), wht = (t) => C(7, t);
+const PROMPT = grn("guest@srmrox") + dim(":") + cyn("~") + dim("$ ") + "\x1b[32m";  // typed text is green
+// Section title bar:  -- TITLE ------------
+const title = (t) => say(cyn("\u2500\u2500 ") + wht(t.toUpperCase()) + cyn(" " + "\u2500".repeat(Math.max(2, W() - t.length - 4))));
+const num = (i) => cyn("[" + String(i).padStart(2, "0") + "]");
 
 // ---------- Commands ----------
 const FILES = { "about.txt": "about", "projects.txt": "projects", "contact.txt": "contact", "log.txt": "log" };
 const commands = {
   help: () => {
-    say("Commands:");
+    title("commands");
     [["about", "who I am"], ["projects", "list my projects"], ["open <n>", "open project number n"],
      ["contact", "where to find me"], ["log", "recent updates"], ["ls / cat <file>", "browse files"],
      ["scene", "watch the sunset"], ["clear", "clear the screen"], ["gui", "switch to the plain website"]]
-      .forEach(([c, d]) => say(term.cols >= 40 ? "  " + pad(c, 16) + d : "  " + c + "\n" + wrap(d, "    ")));
-    if (desk) say("  " + pad("zoom", 16) + "lean in to the screen (and back)");
-    if (desk) say("  " + pad("credits", 16) + "who made the 3D models");
-    if (touch) { say(); say(wrap("Tip: tap the buttons below, or tap the screen to type.")); }
-    if (root.classList.contains("desk")) { say(); say(wrap("Tip: click things in the room: the cards on the wall, the disks and the notebook on the desk.")); }
+      .concat(desk ? [["zoom", "lean in to the screen (and back)"], ["credits", "who made the 3D models"]] : [])
+      .forEach(([c, d]) => say(term.cols >= 40 ? "  " + grn(pad(c, 16)) + d : "  " + grn(c) + "\n" + wrap(d, "    ")));
+    if (touch) { say(); say(amb(wrap("Tip: tap the buttons below, or tap the screen to type."))); }
+    if (root.classList.contains("desk")) { say(); say(amb(wrap("Tip: click things in the room: the cards on the wall, the disks and the notebook on the desk."))); }
   },
-  about: () => { data.about.forEach((p) => say(wrap(p)) || say()); },
+  about: () => { title("about"); data.about.forEach((p) => say(wrap(p)) || say()); },
   credits: () => {
+    title("credits");
     say(wrap("Computer, keyboard, mouse, tower and speaker: \"CRT Monitor Retro\" by Ethica, CC-BY-4.0, https://sketchfab.com/3d-models/crt-monitor-retro-f0842cb117a343e6b0261cb2bf0d3399 (split into parts, logos removed)."));
     say(); say(wrap("Lamp, plants, clocks, books, frame, cassette player, camera, notebook and pot: Poly Haven, CC0, https://polyhaven.com"));
     say(); say(wrap("Views out of the window: made with Z-Image in ComfyUI. Code: GPL-3.0, cool-retro-term-renderer, three.js, xterm.js."));
   },
   whoami: () => say("guest. Shahrukh is the one who built this. Try 'about'."),
   projects: () => {
+    title("projects");
     data.projects.forEach((p, i) => {
-      say(`[${i + 1}] ${p.name}${p.status ? "  (" + p.status + ")" : ""}`);
-      if (p.desc) say(wrap(p.desc, "    "));
+      say(num(i + 1) + " " + wht(p.name) + (p.status ? "  " + (p.status === "active" ? grn(p.status) : amb(p.status)) : ""));
+      if (p.desc) say(wrap(p.desc, "     "));
     });
-    say(); say(wrap("Type 'open <number>' to visit one."));
+    say(); say(amb(wrap("Type 'open <number>' to visit one.")));
   },
   open: (arg) => {
     const n = parseInt(arg, 10);
     const p = n ? data.projects[n - 1] : data.projects.find((x) => x.name.toLowerCase() === (arg || "").toLowerCase());
-    if (!p || !p.url || p.url === "#") return say("No such project. Type 'projects' to see the list.");
-    say("Opening " + p.url + " ...");
+    if (!p || !p.url || p.url === "#") return say(red("No such project.") + " Type 'projects' to see the list.");
+    say("Opening " + cyn(p.url) + " ...");
     window.open(p.url, "_blank", "noopener");
   },
   contact: () => {
-    data.links.forEach((l) => say("  " + pad(l.name, 10) + l.url.replace(/^mailto:/, "")));
-    say("  " + pad("Writing", 10) + "https://shahrukhmalik.com/");
+    title("contact");
+    data.links.forEach((l) => say("  " + wht(pad(l.name, 10)) + cyn(l.url.replace(/^mailto:/, ""))));
+    say("  " + wht(pad("Writing", 10)) + cyn("https://shahrukhmalik.com/"));
   },
-  log: () => data.log.forEach((l) => say(wrap(l.date + "  " + l.text))),
-  ls: () => say(Object.keys(FILES).join("   ")),
-  cat: (arg) => (FILES[arg] ? commands[FILES[arg]]() : say(`cat: ${arg || ""}: No such file`)),
+  log: () => { title("log"); data.log.forEach((l) => say(cyn(l.date) + "  " + wrap(l.text, " ".repeat(l.date.length + 2)).trimStart())); },
+  ls: () => say(Object.keys(FILES).map(cyn).join("   ")),
+  cat: (arg) => (FILES[arg] ? commands[FILES[arg]]() : say(red(`cat: ${arg || ""}: No such file`))),
   clear: () => term.clear(),
   scene: async () => { await playScene(touch ? "tap to return" : "press any key"); },
   disk: (arg) => {
     const p = data.projects[parseInt(arg, 10) - 1];
-    if (!p) return say("No disk in that slot.");
-    say("Reading disk ... " + p.name);
-    if (p.status) say("  status  " + p.status);
+    if (!p) return say(red("No disk in that slot."));
+    title("disk " + arg);
+    say("Reading disk ... " + wht(p.name) + " " + grn("OK"));
+    if (p.status) say("  status  " + amb(p.status));
     if (p.desc) say(wrap(p.desc, "  "));
     if (p.tags) say(wrap(p.tags, "  "));
     say(); say(wrap("Type 'open " + arg + "' to visit it."));
@@ -234,7 +311,7 @@ const commands = {
     say(t + (pl.city ? "  (" + pl.city + (pl.cc ? ", " + pl.cc : "") + ", roughly)" : ""));
   },
   echo: (arg) => say(arg || ""),
-  sudo: () => say("Nice try."),
+  sudo: () => say(red("Access denied.") + " Nice try."),
   gui: () => {
     try { localStorage.setItem("term", "off"); } catch (e) {}
     location.reload();
@@ -248,7 +325,7 @@ function run(line) {
   if (!cmd) return;
   const fn = commands[cmd.toLowerCase()];
   if (fn) return fn(rest.join(" "));
-  else say(`${cmd}: command not found. Type 'help'.`);
+  else say(red(`${cmd}: unrecognised command.`) + " Type 'help'.");
 }
 
 // ---------- Line editor ----------
@@ -264,7 +341,7 @@ function deskCmd(c) {
 }
 function replaceLine(s) { term.write("\b \b".repeat(buf.length)); buf = s; term.write(s); }
 function submit(line) {
-  busy = true; term.write("\n");
+  busy = true; term.write("\x1b[0m\n");
   if (line.trim()) { hist.push(line); hi = hist.length; }
   Promise.resolve(run(line)).then(prompt, prompt);
 }
@@ -273,7 +350,7 @@ term.onData((d) => {
   if (busy) return;
   if (d === "\r") return submit(buf);
   if (d === "\x7f" || d === "\b") { if (buf) { buf = buf.slice(0, -1); term.write("\b \b"); } return; }
-  if (d === "\x03") { term.write("^C"); return prompt(); }
+  if (d === "\x03") { term.write("^C\x1b[0m"); return prompt(); }
   if (d === "\x0c") { term.clear(); return; }
   if (d === "\x1b[A") { if (hi > 0) replaceLine(hist[--hi]); return; }
   if (d === "\x1b[B") { hi = Math.min(hist.length, hi + 1); replaceLine(hist[hi] || ""); return; }
@@ -322,7 +399,9 @@ function playScene(caption) {
       if (!sceneOn) return;
       const t = reduced ? 3 : (performance.now() - t0) / 1000;
       const lines = renderScene(term.cols, term.rows, t, caption);
-      term.write("\x1b[H" + lines.join("\r\n"));
+      // Dusk colours: pink sky, orange near the sun line, cyan water.
+      const hz = Math.round(term.rows * 0.62);
+      term.write("\x1b[H" + lines.map((l, y) => "\x1b[3" + (y < hz * 0.45 ? 5 : y < hz ? 6 : 4) + "m" + l).join("\r\n") + "\x1b[0m");
       if (!reduced) setTimeout(() => requestAnimationFrame(frame), 66);   // about 15 fps
     };
     frame();
@@ -358,12 +437,13 @@ const BANNER = [
   try { skip = sessionStorage.getItem("skipScene") === "1"; sessionStorage.removeItem("skipScene"); } catch (e) {}
   if (!skip) await playScene(term.cols < 30 ? "tap to start" : touch ? "srmrox - tap to start" : "srmrox - press any key");
   await dataReady;
-  const boot = ["SRMROX BIOS v1.0", "Memory test ... OK", "Loading projects ... " + data.projects.length + " found", ""];
-  for (const l of boot) { say(wrap(l)); if (!reduced) await sleep(180); }
-  if (term.cols >= 38) BANNER.forEach((l) => say(l)); else say("srmrox");
+  const boot = [wht("SRMROX REMOTE LINK v2.0"), "Signal ......... " + grn("LOCKED"), "Memory test .... " + grn("OK"),
+    "Projects ....... " + cyn(String(data.projects.length).padStart(2, "0")) + " found", ""];
+  for (const l of boot) { say(l); if (!reduced) await sleep(180); }
+  if (term.cols >= 38) BANNER.forEach((l, i) => say(C(i < 2 ? 6 : 5, l))); else say(C(6, "srmrox"));
   say();
   say(wrap(data.intro || "Welcome."));
-  say(wrap("Type 'help' to see what you can do."));
+  say(amb(wrap("Type 'help' to see what you can do.")));
   if (desk) desk.setProjects(data.projects);
   busy = false; buf = "";
   term.write("\n" + PROMPT);

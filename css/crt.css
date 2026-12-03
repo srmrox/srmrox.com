@@ -1,16 +1,18 @@
-/* Old CRT monitor filter. Active only while <html> has class "crt" (see js/crt.js).
-   Tune it here. Set a value to 0 to switch that part off. */
+/* CRT filter for the plain site: a monitor showing a remote video feed.
+   Fine scanlines, moving grain, a slow rolling interference band, colour fringes and dark corners.
+   Active only while <html> has class "crt" (see js/crt.js). Set a value to 0 to switch that part off. */
 :root {
-  --crt-scanline-opacity: .22; /* darkness of the scanlines (0 to 1) */
+  --crt-scanline-opacity: .2;  /* darkness of the scanlines (0 to 1) */
   --crt-scanline-size: 3px;    /* height of one line pair */
-  --crt-vignette: .5;          /* darkness of the screen corners (0 to 1) */
-  --crt-glow: .45;             /* strength of the green phosphor glow (0 to 1) */
-  --crt-fringe: .5px;          /* red/cyan colour fringe offset on text */
-  --crt-flicker: .06;          /* brightness change of the flicker (0 to 1) */
+  --crt-grain: .07;            /* strength of the moving grain (0 to 1) */
+  --crt-band: .05;             /* brightness of the rolling band (0 to 1) */
+  --crt-vignette: .55;         /* darkness of the screen corners (0 to 1) */
+  --crt-glow: .22;             /* soft glow around text (0 to 1) */
+  --crt-fringe: .6px;          /* red/cyan colour fringe offset on text */
 }
 
 @media screen {
-  /* Two fixed layers over the page. They never take clicks, touches or selection. */
+  html.crt::before,
   html.crt body::before,
   html.crt body::after {
     content: "";
@@ -18,49 +20,63 @@
     top: 0;
     left: 0;
     width: 100%;
-    height: 100vh; /* on phones: full height, also behind the collapsing toolbar */
+    height: 100vh;
     z-index: 9999;
     pointer-events: none;
+  }
+  /* Grain: SVG noise, moved in steps so it crawls like static */
+  html.crt::before {
+    top: -50%; left: -50%; width: 200%; height: 200vh;
+    opacity: var(--crt-grain);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    animation: crt-grain .5s steps(4) infinite;
   }
   /* Scanlines */
   html.crt body::before {
     background: repeating-linear-gradient(to bottom,
       rgba(0, 0, 0, 0) 0,
-      rgba(0, 0, 0, 0) calc(var(--crt-scanline-size) * .6),
-      rgba(0, 0, 0, var(--crt-scanline-opacity)) calc(var(--crt-scanline-size) * .6),
+      rgba(0, 0, 0, 0) calc(var(--crt-scanline-size) * .55),
+      rgba(0, 0, 0, var(--crt-scanline-opacity)) calc(var(--crt-scanline-size) * .55),
       rgba(0, 0, 0, var(--crt-scanline-opacity)) var(--crt-scanline-size));
   }
-  /* Vignette (dark corners) with a faint flicker */
+  /* Rolling band + vignette */
   html.crt body::after {
-    background: radial-gradient(ellipse at center,
-      rgba(0, 0, 0, 0) 55%,
-      rgba(0, 0, 0, var(--crt-vignette)) 100%),
-      rgba(20, 28, 10, var(--crt-flicker));
-    animation: crt-flicker 6s steps(1) infinite;
+    background:
+      linear-gradient(to bottom, rgba(200, 255, 245, 0), rgba(200, 255, 245, var(--crt-band)) 45%, rgba(255, 255, 255, calc(var(--crt-band) * 1.6)) 50%, rgba(200, 255, 245, 0)) 0 -30vh / 100% 22vh no-repeat,
+      radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 58%, rgba(0, 0, 0, var(--crt-vignette)) 100%);
+    animation: crt-roll 9s linear infinite, crt-flicker 7s steps(1) infinite;
   }
-  /* Phosphor glow and colour fringe on all text */
+  /* Glow and colour fringe on all text */
   html.crt body {
     text-shadow:
-      0 0 6px rgba(195, 239, 124, var(--crt-glow)),
-      var(--crt-fringe) 0 0 rgba(255, 60, 90, .3),
-      calc(var(--crt-fringe) * -1) 0 0 rgba(0, 200, 255, .3);
+      0 0 5px rgba(255, 236, 214, var(--crt-glow)),
+      var(--crt-fringe) 0 0 rgba(255, 60, 70, .28),
+      calc(var(--crt-fringe) * -1) 0 0 rgba(0, 210, 255, .28);
   }
   html.crt ::selection { text-shadow: none; }
-  html.crt #logo { opacity: .92; }
 }
 
+@keyframes crt-grain {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-7%, 4%); }
+  50% { transform: translate(5%, -6%); }
+  75% { transform: translate(-3%, -9%); }
+  100% { transform: translate(8%, 3%); }
+}
+@keyframes crt-roll {
+  0% { background-position: 0 -30vh, 0 0; }
+  70%, 100% { background-position: 0 110vh, 0 0; }
+}
 @keyframes crt-flicker {
   0%, 100% { opacity: 1; }
-  4% { opacity: .6; }
-  8% { opacity: 1; }
-  47% { opacity: .75; }
-  50% { opacity: 1; }
-  81% { opacity: .5; }
-  83% { opacity: .9; }
+  3% { opacity: .82; }
+  5% { opacity: 1; }
+  61% { opacity: .9; }
+  62% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.crt body::after { animation: none; }
+  html.crt::before, html.crt body::after { animation: none; }
 }
 
 /* The "CRT: on/off" button in the footer */
@@ -74,4 +90,4 @@
   text-shadow: inherit;
   cursor: pointer;
 }
-#crt-toggle:hover { color: var(--hover); }
+#crt-toggle:hover { color: var(--hot); }

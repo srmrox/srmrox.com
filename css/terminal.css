@@ -1,26 +1,27 @@
 /* WebGL CRT terminal mode (index.html only). Active while <html> has class "term". */
 #term, #term-bar { display: none; }
 
-html.term, html.term body { height: 100%; overflow: hidden; background: #2b2d1d; }
-/* Khaki plastic monitor bezel around the glass */
+html.term, html.term body { height: 100%; overflow: hidden; background: #15171b; }
+/* Dark gunmetal monitor bezel around the glass */
 html.term body {
   background:
-    radial-gradient(120% 90% at 50% 40%, #5a6037 0%, #4b5130 45%, #33371f 100%);
+    radial-gradient(120% 90% at 50% 40%, #30343b 0%, #23262c 45%, #131418 100%);
 }
-html.term body { max-width: none; padding: 0; }
+html.term body { max-width: none; padding: 0; min-height: 0; }
+html.term .desk-icons { display: none !important; }
 /* Plain content stays in the page for screen readers and search engines, but is not shown. */
 html.term .content {
   position: absolute !important; width: 1px; height: 1px; overflow: hidden;
   clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
 }
 /* The CSS CRT filter is not needed on top of the WebGL one. */
-html.term body::before, html.term body::after { display: none !important; }
+html.term::before, html.term body::before, html.term body::after { display: none !important; }
 
 html.term #term {
   display: block; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-  background: #161e0e; cursor: text; touch-action: manipulation;
+  background: #020607; cursor: text; touch-action: manipulation;
   border-radius: 18px; overflow: hidden;
-  box-shadow: 0 0 0 2px #2a2d19, 0 0 0 6px #6b7144, 0 10px 30px rgba(0, 0, 0, .55);
+  box-shadow: 0 0 0 2px #0b0c0e, 0 0 0 6px #3c414a, 0 10px 30px rgba(0, 0, 0, .6);
 }
 html.term #term canvas { display: block; }
 
@@ -34,22 +35,22 @@ html.term #term canvas { display: block; }
     display: flex; flex-wrap: nowrap; justify-content: center; gap: 4px; overflow-x: auto;
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
     padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-    background: rgba(30, 33, 18, .9);
+    background: rgba(14, 16, 19, .92);
   }
 }
 #term-bar button {
-  font: 13px/1 var(--font); flex: none; color: #c3ef7c; background: #161e0e;
-  border: 1px solid #8fb85a; border-radius: 4px; padding: 8px 9px; min-height: 36px;
-  text-shadow: 0 0 6px rgba(195, 239, 124, .6);
+  font: 13px/1 var(--font); flex: none; color: #5cff8f; background: #020607;
+  border: 1px solid #3cc4ff; border-radius: 0; padding: 8px 9px; min-height: 36px;
+  text-shadow: 0 0 6px rgba(92, 255, 143, .5);
 }
-#term-bar button:active { background: #c3ef7c; color: #161e0e; }
+#term-bar button:active { background: #3cc4ff; color: #020607; }
 
 #term-toggle { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-shadow: inherit; cursor: pointer; }
-#term-toggle:hover { color: var(--hover); }
+#term-toggle:hover { color: var(--hot); }
 
 /* ---------- 3D desk scene (big screens), built by src/room3d.js ---------- */
 #desk { display: none; }
 html.desk body { background: #07090a; }
 html.desk #desk { display: block; position: fixed; inset: 0; z-index: 0; }
 html.desk #desk canvas { display: block; }
-html.desk #term { z-index: 1; border-radius: 0; box-shadow: none; background: #0a0f05; }
+html.desk #term { z-index: 1; border-radius: 0; box-shadow: none; background: #020607; }
