@@ -74,14 +74,18 @@ index.html opens as a retro CRT terminal, like remojansen.com. It uses
   Opened as a plain file, it uses only what is on index.html.)
 - Commands: help, about, projects, open <n>, contact, log, ls, cat <file>, scene, clear, gui/exit.
 - Big screens (mouse, window at least 1100 x 640): a 3D room built with three.js (src/room3d.js). The live
-  terminal is laid over the 3D monitor glass. The computer is five separate models (monitor, keyboard, mouse,
-  tower, speaker; RIG in src/props.js, swap one by changing its file). Other props are CC0 models in models/
+  terminal is laid over the 3D monitor glass. The computer is separate parts (monitor, keyboard, mouse,
+  tower, speaker; RIG in src/props.js, swap one by changing its file). The keyboard is a full US layout built
+  in code (src/keyboard.js): keys go down while the visitor holds them. The desk mouse follows the visitor's
+  mouse, and cables run from the parts and the lamp to behind the desk. Clickable things show a tooltip.
+  Other props are CC0 models in models/
   (see models/SOURCES.md); src/props.js lists them with the zones they may go in, and they are placed at random
   on every visit. Click the cork-board cards, floppy disks, notebook, photo, books, lamp, sticky note, tower
   or the monitor's power button.
   The wall clock and `date` show the visitor's local time, and the window shows a landmark from their city or
   country (src/place.js guesses the place from the IP address with get.geojs.io, or from the browser's time
-  zone; views are listed in src/windows.js).
+  zone; views are listed in src/windows.js). The view has night, dusk and day pictures mixed by the visitor's
+  local time, and sits behind a hole in the wall, so it shifts against the frame as the camera moves.
   `zoom` switches to the full-screen CRT and back.
   Phones and small windows keep the full-screen CRT.
 - On load it plays an animated ASCII sunset (src/scene.js). Any key or tap closes it; `scene` replays it.
@@ -107,3 +111,5 @@ index.html opens as a retro CRT terminal, like remojansen.com. It uses
 4. Tick "Enforce HTTPS" once the certificate is issued.
 
 Any static host works too (Cloudflare Pages, Netlify, Hostinger): upload the folder as-is.
+
+Plans: see ROADMAP.md. Style notes: see STYLE.md.

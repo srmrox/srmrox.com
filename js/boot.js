@@ -28,7 +28,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     if (useTerm) {
       var s = document.createElement("script");
-      s.src = "js/terminal.bundle.js?v=20261204";
+      s.src = "js/terminal.bundle.js?v=20261205";
       s.onerror = fallback;
       document.body.appendChild(s);
     }

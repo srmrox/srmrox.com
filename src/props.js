@@ -15,6 +15,7 @@
 //   cmd     terminal command to run on click (optional)
 //   title   hover text (optional)
 //   r       footprint radius in metres, to keep things apart (default: from model size)
+//   cable   true = a cable runs from its back to the wall
 //   hands   clock only: { hour|minute|second: [node name, angle it points at in the model, degrees from 12] }
 //           (optimize clocks with --join false so the hands stay separate)
 // The computer: fixed spots, one model per part. Swap a part by changing its file
@@ -32,12 +33,14 @@ export const RIG = {
     badge: { center: [1.39, 10.77, 6.94], w: 1.7, h: 0.42 },
     power: { center: [1.39, 10.97, 5.725], r: 0.35 },
   },
-  keyboard: { file: "pc_keyboard.glb", face: -Math.PI / 2, w: 0.46, at: [0, -0.07] },
+  // kind "us104": a full US keyboard built in code (src/keyboard.js), so keys show legends and move when typed.
+  // For a model instead: { file: "pc_keyboard.glb", face: -Math.PI / 2, w: 0.46, at: [0, -0.07] }
+  keyboard: { kind: "us104", w: 0.46, at: [0, -0.07] },
   mouse: { file: "pc_mouse.glb", face: -Math.PI / 2, w: 0.09, at: [0.33, -0.06], yaw: 0.25 },
 };
 
 export const PROPS = [
-  { id: "lamp", file: "desk_lamp_arm_01.glb", zones: ["deskLeft", "deskRight"], h: 0.46, chance: 1, cmd: "lamp", title: "Lamp on/off", face: -Math.PI / 2, yaw: 0.3 },
+  { id: "lamp", file: "desk_lamp_arm_01.glb", zones: ["deskLeft", "deskRight"], h: 0.46, chance: 1, cmd: "lamp", title: "Lamp on/off", face: -Math.PI / 2, yaw: 0.3, cable: true },
   { id: "succulent", file: "potted_plant_04.glb", zones: ["deskLeft", "deskRight", "sill"], h: 0.2, chance: 0.9 },
   { id: "alarm", file: "alarm_clock_01.glb", zones: ["deskLeft", "deskRight"], h: 0.11, chance: 0.6, cmd: "date", title: "What time is it?" },
   { id: "books", file: "book_encyclopedia_set_01.glb", zones: ["deskLeft", "deskRight"], w: 0.26, chance: 0.6, cmd: "log", title: "Log book" },
@@ -47,8 +50,8 @@ export const PROPS = [
   { id: "notebook", file: "binder_notebook.glb", zones: ["deskLeft", "deskRight"], w: 0.26, chance: 0.5, cmd: "projects", title: "Project notebook" },
   { id: "penpot", file: "ceramic_pot.glb", zones: ["deskLeft", "deskRight", "sill"], h: 0.09, chance: 0.5 },
   { id: "plant", file: "potted_plant_02.glb", zones: ["deskLeft", "deskRight"], h: 0.34, chance: 0.5 },
-  { id: "tower", file: "pc_tower.glb", zones: ["deskLeft", "deskRight"], h: 0.3, chance: 0.6, face: -Math.PI / 2, yaw: 0.25, cmd: "scene", title: "Screensaver" },
-  { id: "speaker", file: "pc_speaker.glb", zones: ["deskLeft", "deskRight"], h: 0.15, chance: 0.7, face: -Math.PI / 2, yaw: 0.3 },
+  { id: "tower", file: "pc_tower.glb", zones: ["deskLeft", "deskRight"], h: 0.3, chance: 0.6, face: -Math.PI / 2, yaw: 0.25, cmd: "scene", title: "Screensaver", cable: true },
+  { id: "speaker", file: "pc_speaker.glb", zones: ["deskLeft", "deskRight"], h: 0.15, chance: 0.7, face: -Math.PI / 2, yaw: 0.3, cable: true },
   { id: "clock", file: "wall_clock.glb", zones: ["wallRight", "wallTop"], w: 0.2, chance: 0.9, wall: true, kind: "clock",
     hands: { hour: ["wall_clock_hours_hand", 306.8], minute: ["wall_clock_minute_hand", 57], second: ["wall_clock_second_hand", 170.5] } },
 ];

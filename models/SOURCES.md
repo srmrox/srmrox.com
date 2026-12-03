@@ -39,6 +39,8 @@ and keyboard stand in if the computer models fail to load.
 ## Views out of the window
 
 images/window/*.webp: night views of a landmark per city or country, made with Z-Image Turbo in ComfyUI.
+<id>-dusk.webp and <id>-day.webp: the same views at sunset and midday, made from the night picture with
+image-to-image (denoise 0.85) and a day or dusk version of the same prompt.
 The visitor's city or country (a rough guess from their IP address, see src/place.js) picks one;
 the list is in src/windows.js.
 To add an object: put its .glb here and add one line to src/props.js.

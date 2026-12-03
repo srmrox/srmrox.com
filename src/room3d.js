@@ -9,6 +9,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { PROPS, ZONES, RIG } from "./props.js";
 import { pickWindow } from "./windows.js";
 import { timeIn } from "./place.js";
+import { buildUSKeyboard } from "./keyboard.js";
 
 export function wantDesk() {
   const fine = matchMedia("(pointer: fine)").matches;
@@ -110,15 +111,51 @@ function diskLabel(name) {
 }
 
 // ---------- Builders ----------
+// The view out of the window: up to three pictures (night, dusk, day) mixed by the visitor's local time.
+function viewMaterial(night) {
+  return new THREE.ShaderMaterial({
+    uniforms: { night: { value: night }, dusk: { value: night }, day: { value: night }, mixW: { value: new THREE.Vector3(1, 0, 0) } },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `uniform sampler2D night, dusk, day; uniform vec3 mixW; varying vec2 vUv;
+      void main() {
+        vec4 c = texture2D(night, vUv) * mixW.x + texture2D(dusk, vUv) * mixW.y + texture2D(day, vUv) * mixW.z;
+        gl_FragColor = vec4(c.rgb, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+// Weights [night, dusk, day] for an hour of the day (0..24, fractional).
+export function dayMix(h) {
+  const ramp = (a, b) => Math.min(1, Math.max(0, (h - a) / (b - a)));
+  if (h < 12) { const dusk = ramp(5, 6) - ramp(6.25, 7.25), day = ramp(6.25, 7.25); return [1 - dusk - day, dusk, day]; }
+  const toDusk = ramp(17.25, 18.5), toNight = ramp(19, 20.25);
+  return [toNight, toDusk - toNight, 1 - toDusk];
+}
+
 function buildRoom(scene) {
   const wallMat = std(0xffffff, 0.95, 0, { map: wallTexture() });
-  wallMat.map.wrapS = wallMat.map.wrapT = THREE.RepeatWrapping; wallMat.map.repeat.set(4, 2);
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(6, 3.2), wallMat);
-  back.position.set(0, 1.6, WALL_Z); back.receiveShadow = true; scene.add(back);
-  // Window hole is faked: night picture just in front of the wall, with a wooden frame.
+  wallMat.map.wrapS = wallMat.map.wrapT = THREE.RepeatWrapping; wallMat.map.repeat.set(4 / 6, 2 / 3.2);
+  // Back wall with a real hole for the window; the view sits further back, so it moves against the frame.
   const win = { x: -0.86, y: 1.4, w: 0.62, h: 0.8 };
-  const night = new THREE.Mesh(new THREE.PlaneGeometry(win.w, win.h), new THREE.MeshBasicMaterial({ map: nightTexture() }));
-  night.position.set(win.x, win.y, WALL_Z + 0.002); scene.add(night);
+  const shape = new THREE.Shape();
+  shape.moveTo(-3, -1.6); shape.lineTo(3, -1.6); shape.lineTo(3, 1.6); shape.lineTo(-3, 1.6); shape.lineTo(-3, -1.6);
+  const hole = new THREE.Path(), hx = win.x, hy = win.y - 1.6;
+  hole.moveTo(hx - win.w / 2, hy - win.h / 2); hole.lineTo(hx - win.w / 2, hy + win.h / 2);
+  hole.lineTo(hx + win.w / 2, hy + win.h / 2); hole.lineTo(hx + win.w / 2, hy - win.h / 2); hole.lineTo(hx - win.w / 2, hy - win.h / 2);
+  shape.holes.push(hole);
+  const back = new THREE.Mesh(new THREE.ShapeGeometry(shape), wallMat);
+  back.position.set(0, 1.6, WALL_Z); back.receiveShadow = true; scene.add(back);
+  // Wall thickness around the hole
+  const DEPTH = 0.16, jamb = std(0x2c311d, 0.95);
+  [[win.w, 0.004, 0, win.h / 2], [win.w, 0.004, 0, -win.h / 2], [0.004, win.h, -win.w / 2, 0], [0.004, win.h, win.w / 2, 0]].forEach(([w, h, x, y]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, DEPTH), jamb); m.position.set(win.x + x, win.y + y, WALL_Z - DEPTH / 2); m.receiveShadow = true; scene.add(m);
+  });
+  // The view sits BEHIND metres back. It is centred on the line from the camera through the window,
+  // and sized so the hole shows most of the picture with a margin for the camera's sway.
+  const BEHIND = 1.0, k = 1 + BEHIND / (CAM.pos.z - WALL_Z), GROW = k * 1.14;
+  const night = new THREE.Mesh(new THREE.PlaneGeometry(win.w * GROW, win.h * GROW), viewMaterial(nightTexture()));
+  night.position.set(CAM.pos.x + (win.x - CAM.pos.x) * k, CAM.pos.y + (win.y - CAM.pos.y) * k, WALL_Z - BEHIND); scene.add(night);
   const frameMat = std(0x4a3320, 0.6);
   const bar = (w, h, x, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), frameMat); m.position.set(x, y, WALL_Z + 0.02); m.castShadow = true; scene.add(m); };
   bar(win.w + 0.08, 0.05, win.x, win.y + win.h / 2); bar(win.w + 0.08, 0.05, win.x, win.y - win.h / 2);
@@ -158,7 +195,7 @@ function buildRoom(scene) {
     card.position.set(x, y, 0.012); card.rotation.z = r; card.castShadow = true;
     const pin = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), std(0xd0621e, 0.4));
     pin.position.set(0, 0.04, 0.006); card.add(pin);
-    card.userData = { cmd, title: "Run '" + cmd + "'", hover: "lift" };
+    card.userData = { cmd, title: "Run '" + cmd + "'" };
     board.add(card); clickables.push(card);
   });
   return { clickables, night };
@@ -230,13 +267,28 @@ function placeOnDesk(scene, obj, cfg) {
   const { holder } = fitPart(obj, cfg);
   holder.position.set(cfg.at[0], DESK_Y, cfg.at[1]);
   scene.add(holder);
+  return holder;
 }
+
+// ---------- Cables ----------
+const cableMat = new THREE.MeshStandardMaterial({ color: 0x1d1c1a, roughness: 0.55 });
+// A cable through the given points (each [x, y, z]); it ends by dropping behind the desk.
+function cableGeo(points, r = 0.0032) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)), false, "centripetal");
+  return new THREE.TubeGeometry(curve, Math.max(24, points.length * 14), r, 6, false);
+}
+function addCable(scene, points, r) {
+  const m = new THREE.Mesh(cableGeo(points, r), cableMat); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m;
+}
+const ON = DESK_Y + 0.0035;           // height of a cable lying on the desk
+const DROP = (x) => [[x, ON, WALL_Z + 0.07], [x, DESK_Y - 0.01, WALL_Z + 0.045], [x, DESK_Y - 0.4, WALL_Z + 0.04]];
 
 // Put the monitor model so its screen sits exactly on GLASS (where the terminal is drawn).
 function placeMonitor(scene, obj, cfg, clickables) {
   const sc = cfg.screen, s = GLASS.h / sc.h;
   obj.scale.setScalar(s);
   const holder = new THREE.Group(); holder.add(obj); holder.rotation.y = cfg.face || 0;
+  holder.userData.monitor = true;
   const centre = new THREE.Vector3(...sc.center).multiplyScalar(s).applyAxisAngle(new THREE.Vector3(0, 1, 0), holder.rotation.y);
   holder.position.set(GLASS.x - centre.x, GLASS.y - centre.y, GLASS.z - centre.z);
   scene.add(holder);
@@ -261,7 +313,7 @@ function placeMonitor(scene, obj, cfg, clickables) {
   const box = new THREE.Box3().setFromObject(holder);
   const note = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.075), std(0xffffff, 0.9, 0, { map: noteTexture(["type", "help"]) }));
   note.position.set(box.max.x - 0.05, box.max.y - 0.05, box.max.z + 0.002); note.rotation.z = -0.12;
-  note.userData = { cmd: "help", title: "Run 'help'", hover: "lift" }; scene.add(note); clickables.push(note);
+  note.userData = { cmd: "help", title: "Run 'help'" }; scene.add(note); clickables.push(note);
 }
 
 function buildKeyboard(scene) {
@@ -287,10 +339,13 @@ function buildKeyboard(scene) {
   g.add(inst);
   return {
     press(key) {
-      const i = map[key.length === 1 ? key.toLowerCase() : key] ?? Math.floor(Math.random() * keys.length);
+      const k = key.replace(/^Key/, "").replace(/^Digit/, "");
+      const i = map[k.length === 1 ? k.toLowerCase() : k] ?? Math.floor(Math.random() * keys.length);
       place(i, true); inst.instanceMatrix.needsUpdate = true;
       setTimeout(() => { place(i, false); inst.instanceMatrix.needsUpdate = true; }, 110);
+      return true;
     },
+    release() { return false; },
   };
 }
 
@@ -385,7 +440,7 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
   const camera = new THREE.PerspectiveCamera(CAM.fov, 16 / 9, 0.05, 20);
 
   // Lights: dim blue moonlight from the window, warm lamp, green screen glow
-  scene.add(new THREE.HemisphereLight(0x9aa888, 0x2a1d10, 0.9));
+  const hemi = new THREE.HemisphereLight(0x9aa888, 0x2a1d10, 0.9); scene.add(hemi);
   const fill = new THREE.PointLight(0xd8e4c0, 0.5, 4, 1.2);   // soft screen spill from where you sit
   fill.position.set(0, 1.15, 0.55); scene.add(fill);
   const moon = new THREE.DirectionalLight(0x9fb6d8, 0.7);
@@ -396,7 +451,7 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
 
   const room = buildRoom(scene);
   const glow = screenGlow(scene);
-  let kb = null;
+  let kb = null, kbBox = null, deskMouse = null, mouseCable = null;
   let clickables = [...room.clickables];
 
   // Lamp light (moves to wherever the lamp lands)
@@ -405,7 +460,7 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
   scene.add(lampLight, lampLight.target);
   let lampOn = true;
   try { lampOn = localStorage.getItem("lamp") !== "off"; } catch (e) {}
-  const applyLamp = () => { lampLight.visible = lampOn; moon.intensity = lampOn ? 0.7 : 1.0; dirty = true; };
+  const applyLamp = () => { lampLight.visible = lampOn; setDaylight(); };
 
   // ----- Props from src/props.js -----
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
@@ -424,9 +479,18 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
   // The computer (src/props.js RIG). If a part fails to load, the built-in version stands in.
   const rigLoaded = Promise.all([
     loadPart(loader, RIG.monitor).then((m) => placeMonitor(scene, m, RIG.monitor, clickables)).catch(() => clickables.push(...buildMonitor(scene).clickables)),
-    loadPart(loader, RIG.keyboard).then((k) => placeOnDesk(scene, k, RIG.keyboard)).catch(() => { kb = buildKeyboard(scene); }),
-    loadPart(loader, RIG.mouse).then((m) => placeOnDesk(scene, m, RIG.mouse)).catch(() => {}),
-  ]).then(() => { dirty = true; });
+    (RIG.keyboard.kind === "us104" ? Promise.resolve(placeUSKeyboard()) :
+      loadPart(loader, RIG.keyboard).then((k) => placeOnDesk(scene, k, RIG.keyboard))).catch(() => { kb = buildKeyboard(scene); }),
+    loadPart(loader, RIG.mouse).then((m) => { deskMouse = placeOnDesk(scene, m, RIG.mouse); }).catch(() => {}),
+  ]).then(() => { addRigCables(); dirty = true; });
+
+  function placeUSKeyboard() {
+    const k = buildUSKeyboard({ width: RIG.keyboard.w });
+    k.group.position.set(RIG.keyboard.at[0], DESK_Y, RIG.keyboard.at[1]);
+    k.group.rotation.x = 0.05;
+    scene.add(k.group);
+    kb = k; kbBox = new THREE.Box3().setFromObject(k.group);
+  }
 
   const loaded = Promise.all([rigLoaded, ...chosen.map((p) => loader.loadAsync("models/" + p.file).then((gltf) => {
     const obj = gltf.scene;
@@ -442,7 +506,7 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     const holderObj = new THREE.Group(); holderObj.add(inner);
     holderObj.rotation.y = (p.face || 0) + (p.wall ? 0 : rand(-(p.yaw ?? 0.6), p.yaw ?? 0.6));
     const r = p.r || Math.max(size.x, size.z) * s * 0.55;
-    if (p.cmd) holderObj.traverse((o) => (o.userData = { cmd: p.cmd, title: p.title, hover: "lift", root: holderObj }));
+    if (p.cmd) holderObj.traverse((o) => (o.userData = { cmd: p.cmd, title: p.title, root: holderObj }));
     if (p.kind === "clock" && p.hands) clockParts = clockHands(obj, p.hands);
     return { p, obj: holderObj, r, wall: !!p.wall };
   }).catch(() => null))]).then(([, ...list]) => {
@@ -453,6 +517,7 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     items.push({ obj: mug, zones: ["deskLeft", "deskRight"], r: 0.06 });
     placeAll(items, placed);
     list.forEach((it) => { scene.add(it.obj); if (it.p.cmd) clickables.push(it.obj); });
+    list.forEach((it) => { if (it.p.cable && it.obj.visible) { it.obj.updateMatrixWorld(true); propCable(it.obj); } });
     scene.add(mug);
     const lamp = list.find((it) => it.p.id === "lamp");
     const lp = lamp && lamp.obj.visible ? lamp.obj.position : new THREE.Vector3(-0.6, DESK_Y, -0.4);
@@ -460,11 +525,55 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     lampLight.position.set(lp.x + toward * 0.12, DESK_Y + 0.42, lp.z + 0.06);
     lampLight.target.position.set(lp.x + toward * 0.3, DESK_Y, lp.z + 0.18);
     // Lamp click is handled here, not by the terminal.
-    if (lamp) lamp.obj.traverse((o) => (o.userData = { action: "lamp", title: "Lamp on/off", hover: "lift", root: lamp.obj }));
+    if (lamp) lamp.obj.traverse((o) => (o.userData = { action: "lamp", title: "Lamp on/off", root: lamp.obj }));
     if (lamp) clickables.push(lamp.obj);
     applyLamp(); setClock();
     dirty = true;
   });
+
+  // Cables: keyboard, mouse and monitor go behind the monitor; tower and speaker go to the wall.
+  let monBox = null;
+  function addRigCables() {
+    monBox = new THREE.Box3();
+    scene.traverse((o) => { if (o.userData.monitor) monBox.expandByObject(o); });
+    if (monBox.isEmpty()) monBox.set(new THREE.Vector3(-0.3, DESK_Y, -0.6), new THREE.Vector3(0.3, DESK_Y + 0.5, -0.2));
+    const behind = monBox.min.z + 0.08;
+    if (kbBox) {
+      const kz = kbBox.min.z, kx = kbBox.max.x - 0.12;
+      const out = kbBox.max.x + 0.03;     // out of the back right corner, round the side of the keyboard
+      addCable(scene, [[kx, DESK_Y + 0.016, kz + 0.004], [kx + 0.02, ON, kz - 0.012], [out - 0.02, ON, kz - 0.02], [out, ON, kz - 0.06],
+        [out - 0.01, ON, behind], ...DROP(out - 0.02)]);
+    }
+    addCable(scene, [[0.02, DESK_Y + 0.09, monBox.min.z + 0.06], [0.03, ON, monBox.min.z + 0.02], [-0.05, ON, WALL_Z + 0.1], ...DROP(-0.08)], 0.0045);
+    if (deskMouse) { mouseHome = deskMouse.position.clone(); updateMouseCable(); }
+  }
+  let mouseHome = null;
+  function mouseCablePoints() {
+    const p = deskMouse.position, front = p.z - 0.05;
+    const kz = kbBox ? kbBox.min.z : -0.15, side = (kbBox ? kbBox.max.x : 0.23) + 0.06, back = (monBox ? monBox.min.z : -0.5) + 0.08;
+    return [[p.x, DESK_Y + 0.012, front + 0.004], [p.x, ON, front - 0.025], [(p.x + side) / 2, ON, Math.min(front - 0.06, kz - 0.02)],
+      [side, ON, kz - 0.1], [side - 0.01, ON, back], ...DROP(side - 0.02)];
+  }
+  function updateMouseCable() {
+    if (!deskMouse) return;
+    const geo = cableGeo(mouseCablePoints());
+    if (mouseCable) { mouseCable.geometry.dispose(); mouseCable.geometry = geo; }
+    else { mouseCable = new THREE.Mesh(geo, cableMat); mouseCable.castShadow = true; scene.add(mouseCable); }
+  }
+  // The desk mouse follows the visitor's mouse (small moves around its home spot).
+  let mouseT = 0;
+  function moveDeskMouse(fx, fy) {
+    if (!deskMouse || !mouseHome) return;
+    deskMouse.position.set(mouseHome.x + fx * 0.09, mouseHome.y, mouseHome.z + fy * 0.07);
+    const now = performance.now();
+    if (now - mouseT > 33) { mouseT = now; updateMouseCable(); }
+    dirty = true;
+  }
+  function propCable(obj) {
+    const b = new THREE.Box3().setFromObject(obj), x = (b.min.x + b.max.x) / 2;
+    const out = Math.sign(x) * 0.03;
+    addCable(scene, [[x, DESK_Y + 0.04, b.min.z + 0.01], [x + out, ON, b.min.z - 0.02], [x + out * 1.5, ON, WALL_Z + 0.1], ...DROP(x + out * 2)]);
+  }
 
   // Wall clock shows the visitor's local time (time zone from the IP guess, else the browser's).
   let tz = "";
@@ -477,21 +586,39 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     turn(clockParts.hour, ((t.h % 12) + t.m / 60) / 12);
     dirty = true;
   }
+  // Window view and moonlight follow the visitor's local time of day.
+  const views = { night: null, dusk: null, day: null };
+  function setDaylight() {
+    const t = timeIn(tz), w = dayMix(t.h + t.m / 60);
+    const have = [true, !!views.dusk, !!views.day];
+    // A missing picture hands its share to the nearest one we have.
+    if (!have[1]) { if (have[2]) { w[2] += w[1] * 0.5; w[0] += w[1] * 0.5; } else w[0] += w[1]; w[1] = 0; }
+    if (!have[2]) { if (have[1]) w[1] += w[2]; else w[0] += w[2]; w[2] = 0; }
+    room.night.material.uniforms.mixW.value.set(w[0], w[1], w[2]);
+    const sun = w[2] + w[1] * 0.5;
+    moon.color.setHex(0x9fb6d8).lerp(new THREE.Color(0xffe1b0), sun);
+    moon.intensity = (lampOn ? 0.7 : 1.0) + sun * 1.1;
+    hemi.intensity = 0.9 + sun * 0.5;
+    dirty = true;
+  }
   setInterval(setClock, reduced ? 30000 : 1000);
+  setInterval(() => setDaylight(), 60000);
 
   // View out of the window: a landmark from the visitor's city or country.
   const texLoader = new THREE.TextureLoader();
   let view = null;
   function setPlace(pl) {
     if (!pl) return;
-    if (pl.tz) { tz = pl.tz; setClock(); }
+    if (pl.tz) { tz = pl.tz; setClock(); setDaylight(); }
     const w = pickWindow(pl);
     if (!w || (view && view.id === w.id)) return;
     view = w;
-    texLoader.load("images/window/" + w.id + ".webp?v=1", (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-      room.night.material.map = tex; room.night.material.needsUpdate = true;
-      dirty = true;
+    const u = room.night.material.uniforms;
+    [["night", ""], ["dusk", "-dusk"], ["day", "-day"]].forEach(([k, suffix]) => {
+      texLoader.load("images/window/" + w.id + suffix + ".webp?v=2", (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+        u[k].value = tex; views[k] = tex; setDaylight();
+      }, undefined, () => {});
     });
   }
   if (place) Promise.resolve(place).then(setPlace).catch(() => {});
@@ -502,7 +629,7 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     raf = 0;
     cx += (mx - cx) * 0.08; cy += (my - cy) * 0.08;
     const moving = Math.abs(mx - cx) + Math.abs(my - cy) > 0.0005;
-    camera.position.set(CAM.pos.x + cx * 0.06, CAM.pos.y - cy * 0.03, CAM.pos.z);
+    camera.position.set(CAM.pos.x + cx * 0.08, CAM.pos.y - cy * 0.03, CAM.pos.z);
     camera.lookAt(CAM.look);
     renderer.render(scene, camera);
     dirty = false;
@@ -512,7 +639,12 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
   const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
   const tick = () => { if (dirty) kick(); requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
-  if (!reduced) addEventListener("mousemove", (e) => { mx = e.clientX / innerWidth - 0.5; my = e.clientY / innerHeight - 0.5; kick(); });
+  addEventListener("mousemove", (e) => {
+    const fx = e.clientX / innerWidth - 0.5, fy = e.clientY / innerHeight - 0.5;
+    moveDeskMouse(fx, fy);
+    if (!reduced) { mx = fx; my = fy; }
+    kick();
+  });
 
   // ----- Pointer: hover and click -----
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -524,16 +656,20 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     for (const h of hits) { let o = h.object; while (o && !o.userData.cmd && !o.userData.action) o = o.parent; if (o) return o.userData.root || o; }
     return null;
   }
-  function setHover(o) {
-    if (o === hovered) return;
-    if (hovered) hovered.position.y -= hovered.userData._lift || 0, hovered.userData._lift = 0;
-    hovered = o;
-    if (o) { o.userData._lift = 0.006; o.position.y += 0.006; }
-    renderer.domElement.style.cursor = o ? "pointer" : "";
-    renderer.domElement.title = o ? (o.userData.title || "") : "";
-    dirty = true;
+  // Tooltip that follows the pointer over things you can click.
+  const tip = document.createElement("div");
+  tip.id = "desk-tip"; tip.setAttribute("role", "tooltip"); holder.after(tip);
+  function setHover(o, e) {
+    if (o !== hovered) {
+      hovered = o;
+      renderer.domElement.style.cursor = o ? "pointer" : "";
+      tip.textContent = o ? (o.userData.title || "") : "";
+      tip.classList.toggle("on", !!(o && o.userData.title));
+    }
+    if (o && e) tip.style.transform = `translate(${Math.min(e.clientX + 16, innerWidth - tip.offsetWidth - 8)}px, ${e.clientY + 18}px)`;
   }
-  renderer.domElement.addEventListener("pointermove", (e) => setHover(hit(e)));
+  renderer.domElement.addEventListener("pointermove", (e) => setHover(hit(e), e));
+  renderer.domElement.addEventListener("pointerleave", () => setHover(null));
   renderer.domElement.addEventListener("click", (e) => {
     const o = hit(e);
     if (o && o.userData.action === "lamp") {
@@ -542,7 +678,11 @@ export function buildRoom3D({ onCmd, reduced, onView, place }) {
     }
     onCmd(o ? o.userData.cmd : null);
   });
-  document.addEventListener("keydown", (e) => { if (root.classList.contains("desk")) { if (kb) kb.press(e.key); dirty = true; } });
+  // Keys on the desk keyboard go down while the visitor holds them.
+  // (capture phase: the terminal's input stops key events from bubbling)
+  document.addEventListener("keydown", (e) => { if (kb && root.classList.contains("desk") && kb.press(e.code || e.key)) dirty = true; }, true);
+  document.addEventListener("keyup", (e) => { if (kb && kb.release(e.code || e.key)) dirty = true; }, true);
+  addEventListener("blur", () => { if (kb && kb.releaseAll) { kb.releaseAll(); dirty = true; } });
 
   // ----- Public -----
   const corner = new THREE.Vector3();
