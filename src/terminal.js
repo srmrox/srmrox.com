@@ -75,6 +75,8 @@ const COLORS = {
 };
 const DESK_FONT = 0.7;   // font size in the 3D room, relative to the renderer's default
 const DESK_SHARP = 2;    // render resolution multiplier in the 3D room
+// Dark frame around the text in the 3D room (renderer pixels; defaults are about 30, much too wide there).
+const DESK_FRAME = { frame: 6, frameMargin: 0.08, margin: 0.15 };
 
 // Big screens: draw the screen smaller and scale it up, so text stays readable
 // (the renderer uses a fixed font size). Render resolution is raised to match, so it stays sharp.
@@ -130,6 +132,7 @@ window.addEventListener("resize", sizeTerm); // runs before the renderer's own r
 // In the 3D room the screen is small: a smaller font (more columns) drawn at a higher resolution.
 if (root.classList.contains("desk")) {
   globalThis.__crtFontScale = DESK_FONT;
+  globalThis.__crtFrame = DESK_FRAME;
   sharp = DESK_SHARP;
 }
 // CRT: a remote video feed. Flatter glass, more static and sync wobble, colour fringes, scanlines.
