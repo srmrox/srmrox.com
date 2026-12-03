@@ -59,13 +59,17 @@ const container = document.getElementById("term");
 const PHOSPHOR = "#c3ef7c";   // lime-green P1 phosphor
 const SCREEN = "#0a0f05";     // dark olive glass
 const BEZEL = [0.20, 0.22, 0.12]; // khaki plastic, matches css/terminal.css
+const DESK_FONT = 0.7;   // font size in the 3D room, relative to the renderer's default
+const DESK_SHARP = 2;    // render resolution multiplier in the 3D room
 
 // Big screens: draw the screen smaller and scale it up, so text stays readable
 // (the renderer uses a fixed font size). Render resolution is raised to match, so it stays sharp.
 const scale = () => Math.min(2, Math.max(1, innerWidth / 1400));
 const realDpr = window.devicePixelRatio || 1;
 let s = scale();
-try { Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => realDpr * s }); } catch (e) {}
+// sharp > 1 draws the screen at a higher resolution than the page (used in the 3D room, where it is small).
+let sharp = 1;
+try { Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => realDpr * s * sharp }); } catch (e) {}
 // Big screens: the monitor sits on a desk in a 3D room (src/room3d.js). Phones: full-screen CRT.
 let desk = null, zoomed = false, pendingCmd = null;
 try { zoomed = localStorage.getItem("zoom") === "1"; } catch (e) {}
@@ -109,6 +113,11 @@ function sizeTerm() {
 sizeTerm();
 window.addEventListener("resize", sizeTerm); // runs before the renderer's own resize handler
 
+// In the 3D room the screen is small: a smaller font (more columns) drawn at a higher resolution.
+if (root.classList.contains("desk")) {
+  globalThis.__crtFontScale = DESK_FONT;
+  sharp = DESK_SHARP;
+}
 const crt = new CRTTerminal({
   container,
   fontColor: PHOSPHOR,

@@ -4,7 +4,7 @@
   "license": "GPL-3.0-or-later",
   "description": "srmrox.com: personal projects site with a WebGL CRT terminal",
   "scripts": {
-    "build": "esbuild src/terminal.js --bundle --minify --format=iife --target=es2020 --legal-comments=eof --outfile=js/terminal.bundle.js"
+    "build": "esbuild src/terminal.js --bundle --minify --format=iife --target=es2020 --legal-comments=eof --outfile=js/terminal.bundle.js && node scripts/patch-bundle.mjs"
   },
   "devDependencies": {
     "@xterm/xterm": "5.5.0",
